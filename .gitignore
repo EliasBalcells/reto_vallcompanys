@@ -1,0 +1,20 @@
+# Python runtime files
+__pycache__/
+*.py[cod]
+
+# Arduino IDE and build artifacts
+.build/
+build/
+*.elf
+*.bin
+compile_log.txt
+compile_stdout_bg.txt
+compile_stderr_bg.txt
+
+# Local editor and operating-system files
+.vscode/
+.idea/
+*.log
+*.old
+Thumbs.db
+.DS_Store
