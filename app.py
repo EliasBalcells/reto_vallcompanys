@@ -25,7 +25,6 @@ from config import (
     DEVICE_ID,
     HTTP_TIMEOUT_SECONDS,
     LOCAL_PORT,
-    PARTICIPANT_LLM_MODEL,
     PUBLIC_ENDPOINT_URL,
 )
 
@@ -199,7 +198,6 @@ def run_llm_agent(agent, prompt_text):
         prompt_text=prompt_with_current_time,
         previous_state=agent.prevState,
         user_text=agent.userMessageText,
-        model_name=PARTICIPANT_LLM_MODEL,
         timeout_seconds=HTTP_TIMEOUT_SECONDS,
         logger=logger,
     )

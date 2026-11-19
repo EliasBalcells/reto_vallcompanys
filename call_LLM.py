@@ -1,17 +1,16 @@
 import requests
 
 
-def call_llm_json(brain_base_url, brain_token, device_id, prompt_text, previous_state, user_text, model_name, timeout_seconds, logger=None):
+def call_llm_json(brain_base_url, brain_token, device_id, prompt_text, previous_state, user_text, timeout_seconds, logger=None):
     payload = {
         "device_id": device_id,
         "prompt_text": prompt_text,
         "previous_state": previous_state,
         "user_text": user_text,
-        "model_name": model_name,
     }
 
     if logger:
-        logger.info("Llamando al LLM del participante via brain | model=%s", model_name)
+        logger.info("Llamando al LLM del participante via brain")
 
     response = requests.post(
         brain_base_url.rstrip("/") + "/participant_api/llm",

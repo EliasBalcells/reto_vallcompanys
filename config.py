@@ -29,7 +29,3 @@ AUTO_REGISTER_ON_STARTUP = True
 # Timeout HTTP para llamar a brain
 # MODIFICAR SOLO SI LOS 30 SEGUNDOS DAN TIMEOUT AL LLAMAR A BRAIN
 HTTP_TIMEOUT_SECONDS = 30
-
-# Modelo que se pedira a brain para ejecutar el LLM con la OpenAI API key centralizada en brain.
-# NO TOCAR. SE PENALIZARÁ SU MODIFICACIÓN.
-PARTICIPANT_LLM_MODEL = "gpt-5.6-terra"

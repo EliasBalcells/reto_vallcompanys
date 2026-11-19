@@ -252,9 +252,9 @@ En `config.py`:
 - `DEVICE_ID` obligatorio: sustituid `ratonX` por el identificador escrito en la pegatina trasera de vuestro reloj
 - `LOCAL_PORT` modificadlo solo si el puerto predefinido está ocupado en vuestro ordenador
 - `PUBLIC_ENDPOINT_URL` obligatorio: indicad vuestra URL pública de ngrok terminada en `/agent`
-- `PARTICIPANT_LLM_MODEL` no modificar esta variable
 
-La organización proporciona los valores de Brain y el modelo. Debéis configurar
+La organización proporciona los valores de Brain y configura el modelo de IA de forma centralizada.
+Debéis configurar
 `DEVICE_ID` con el de vuestro reloj y `PUBLIC_ENDPOINT_URL` con vuestra URL de ngrok.
 Solo modificad `LOCAL_PORT` si el puerto `5000` está ocupado.
 
