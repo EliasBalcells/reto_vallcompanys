@@ -16,10 +16,12 @@ Arduino_GFX *gfx = new Arduino_CO5300(
 );
 Arduino_CO5300 *amoled = static_cast<Arduino_CO5300 *>(gfx);
 
+const char *const DEVICE_ID = "ratonX";
+
 const char *const DEFAULT_WIFI_SSID = "GVCIoT";
 const char *const DEFAULT_WIFI_PASS = "J2?$XL?_R/d2Xx<3Zn%%\\w?g";
 const char *const SERVER_URL = "https://informaticaia.vallcompanys.es/ask";
-const char *const DEVICE_ID = "raton13";
+
 const char *const FIRMWARE_TAG = "AudioSD32";
 const char *const SPAIN_TZ = "CET-1CEST,M3.5.0/2,M10.5.0/3";
 const char *const REMINDER_PENDING_PATH = "/watch/reminders/pending";
@@ -112,6 +114,7 @@ const int AUDIO_VOLUME_STEP = 5;
 const char *const WIFI_PREF_NAMESPACE = "watchwifi";
 const char *const WIFI_PREF_SSID_KEY = "ssid";
 const char *const WIFI_PREF_PASS_KEY = "pass";
+const char *const WIFI_PREF_FIRMWARE_KEY = "firmware_md5";
 const char *const CHAT_PREF_NAMESPACE = "watchchat";
 const char *const CHAT_PREF_KEY = "history";
 const int WIFI_SCAN_MAX_RESULTS = 10;

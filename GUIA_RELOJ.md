@@ -25,6 +25,7 @@ No hace falta mantener BOOT pulsado mientras habláis.
 | Detener la voz de una respuesta | Pulsad brevemente **PWR** mientras suena. El texto sigue en el chat. |
 | Subir el volumen | Mantened **BOOT** pulsado aproximadamente un segundo. Seguirá subiendo mientras lo mantengáis. |
 | Bajar el volumen | Mantened **PWR** pulsado aproximadamente un segundo. Seguirá bajando mientras lo mantengáis. |
+| Limpiar los mensajes mostrados | Pulsad **BOOT** y **PWR** a la vez en la pantalla de chat. Solo borra los bocadillos guardados en el reloj. |
 | Ver mensajes anteriores o posteriores | Deslizad el dedo hacia arriba o abajo en el chat cuando el reloj esté en reposo. |
 | Despertar la pantalla | Tocad la pantalla o pulsad un botón. Después, pulsad BOOT de nuevo si queréis grabar. |
 | Cerrar una alarma o recordatorio | Pulsad brevemente **PWR**. Se cierra el aviso y deja de sonar. |

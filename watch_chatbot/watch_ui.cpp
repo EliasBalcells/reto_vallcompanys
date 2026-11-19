@@ -845,6 +845,18 @@ void loadChatHistory() {
   }
 }
 
+void clearChatHistory() {
+  chatHistoryCount = 0;
+  chatScrollOffset = 0;
+
+  preferences.begin(CHAT_PREF_NAMESPACE, false);
+  preferences.remove(CHAT_PREF_KEY);
+  preferences.end();
+
+  USBSerial.println("Historial de chat eliminado");
+  setStatusMessage("Historial eliminado", RGB565_GREEN);
+}
+
 int chatMaxCharsPerLine() {
   const int characterWidth = 6 * CHAT_TEXT_SIZE;
   const int maxBubbleWidth = (gfx->width() * 82) / 100;
@@ -1197,7 +1209,18 @@ String maskedPassword(const String& value) {
 }
 
 void loadWiFiCredentials() {
-  preferences.begin(WIFI_PREF_NAMESPACE, true);
+  const String firmwareSignature = ESP.getSketchMD5();
+
+  preferences.begin(WIFI_PREF_NAMESPACE, false);
+  const String savedFirmwareSignature = preferences.getString(WIFI_PREF_FIRMWARE_KEY, "");
+  if (firmwareSignature.length() > 0 && firmwareSignature != savedFirmwareSignature) {
+    // A newly uploaded sketch must use the Wi-Fi values compiled into it.
+    preferences.putString(WIFI_PREF_SSID_KEY, DEFAULT_WIFI_SSID);
+    preferences.putString(WIFI_PREF_PASS_KEY, DEFAULT_WIFI_PASS);
+    preferences.putString(WIFI_PREF_FIRMWARE_KEY, firmwareSignature);
+    USBSerial.println("Firmware nuevo: WiFi actualizada desde el sketch");
+  }
+
   configuredWifiSsid = preferences.getString(WIFI_PREF_SSID_KEY, "");
   configuredWifiPass = preferences.getString(WIFI_PREF_PASS_KEY, "");
   preferences.end();

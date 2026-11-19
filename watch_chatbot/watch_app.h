@@ -129,6 +129,7 @@ extern const int AUDIO_VOLUME_STEP;
 extern const char *const WIFI_PREF_NAMESPACE;
 extern const char *const WIFI_PREF_SSID_KEY;
 extern const char *const WIFI_PREF_PASS_KEY;
+extern const char *const WIFI_PREF_FIRMWARE_KEY;
 extern const char *const CHAT_PREF_NAMESPACE;
 extern const char *const CHAT_PREF_KEY;
 extern const int WIFI_SCAN_MAX_RESULTS;
@@ -353,6 +354,7 @@ void showMessage(const String& msg, uint16_t color = RGB565_WHITE, int textSize 
 void addChatMessage(const String& text, bool fromUser);
 void saveChatHistory();
 void loadChatHistory();
+void clearChatHistory();
 void scrollChatBy(int delta);
 void drawReminderOverlay();
 void updateIdleClockDisplay();

@@ -1,5 +1,29 @@
 #include "watch_app.h"
 
+namespace {
+bool chatHistoryClearGestureHandled = false;
+
+bool handleChatHistoryClearGesture() {
+  if (chatHistoryClearGestureHandled) {
+    // Ignore both releases so neither button performs its regular action.
+    if (!recordButton.isPressed() && !powerButton.isPressed() &&
+        !recordButton.releasedEvent && !powerButton.releasedEvent) {
+      chatHistoryClearGestureHandled = false;
+      return false;
+    }
+    return true;
+  }
+
+  if (appState == STATE_IDLE && recordButton.isPressed() && powerButton.isPressed()) {
+    clearChatHistory();
+    chatHistoryClearGestureHandled = true;
+    return true;
+  }
+
+  return false;
+}
+}  // namespace
+
 void initializeWatchApplication() {
   USBSerial.begin(115200);
   delay(500);
@@ -124,6 +148,15 @@ void runWatchApplicationLoop() {
 
     updateBatteryStatus();
     updateIdleClockDisplay();
+    delay(5);
+    return;
+  }
+
+  if (handleChatHistoryClearGesture()) {
+    serviceBackgroundWiFi();
+    maybeAutoConnectConfiguredWifi();
+    pollReminderIfNeeded();
+    updateBatteryStatus();
     delay(5);
     return;
   }
