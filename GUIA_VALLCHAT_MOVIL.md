@@ -8,7 +8,8 @@ conversación en tiempo real.
 
 Se facilita un teléfono móvil con WhatsApp y el contacto de VallChat ya disponible.
 Podéis usarlo para observar cómo se desarrolla una conversación real con un asistente
-de granjas.
+de granjas. Este mismo móvil proporciona conexión al reloj; mantened activados sus datos
+móviles y su zona Wi-Fi durante las pruebas.
 
 VallChat es solo una referencia funcional. No forma parte de vuestra solución, no
 sustituye las reglas del reto y no tenéis que reproducirlo exactamente. Vuestro agente

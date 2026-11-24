@@ -8,8 +8,13 @@ vuestra plantilla.
 
 ## Hablar con el bot
 
-La conexión Wi-Fi necesaria para el reto ya estará configurada en el reloj. No debéis
-modificarla ni cargar firmware para empezar a trabajar.
+Cada grupo recibe un móvil con la zona Wi-Fi ya configurada para su reloj. Mantened
+activados los datos móviles y la zona Wi-Fi del móvil mientras usáis el reloj. No debéis
+configurar redes ni cargar firmware para empezar a trabajar.
+
+Para un reloj con `DEVICE_ID = "raton5"`, la red asignada es `hackEPS5` y la contraseña
+es `reto.vallcompanys5`. Solo si recompiláis el firmware, sustituid la `X` por vuestro
+número en `DEVICE_ID`, `DEFAULT_WIFI_SSID` y `DEFAULT_WIFI_PASS`.
 
 1. Pulsad brevemente **BOOT** y soltadlo. Esperad a que aparezca «Grabando...» y hablad cerca del reloj.
 2. Pulsad otra vez **BOOT** y soltadlo para terminar la grabación y enviar el audio.

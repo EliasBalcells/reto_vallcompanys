@@ -18,8 +18,8 @@ Arduino_CO5300 *amoled = static_cast<Arduino_CO5300 *>(gfx);
 
 const char *const DEVICE_ID = "ratonX";
 
-const char *const DEFAULT_WIFI_SSID = "GVCIoT";
-const char *const DEFAULT_WIFI_PASS = "J2?$XL?_R/d2Xx<3Zn%%\\w?g";
+const char *const DEFAULT_WIFI_SSID = "hackEPSX";
+const char *const DEFAULT_WIFI_PASS = "reto.vallcompanysX";
 const char *const SERVER_URL = "https://informaticaia.vallcompanys.es/ask";
 
 const char *const FIRMWARE_TAG = "AudioSD32";

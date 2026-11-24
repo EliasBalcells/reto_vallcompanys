@@ -36,6 +36,10 @@ En `watch_app.cpp`, conservad estas constantes de conectividad y recordatorios:
 - `REMINDER_DISMISS_PATH`
 - `REMINDER_POLL_INTERVAL_MS`
 
+La única modificación permitida en `DEVICE_ID`, `DEFAULT_WIFI_SSID` y
+`DEFAULT_WIFI_PASS` es sustituir la `X` por el número de vuestra etiqueta. Por ejemplo,
+para `raton5` deben quedar `raton5`, `hackEPS5` y `reto.vallcompanys5`.
+
 También debéis conservar la configuración de audio, los pines I2S, las rutas de
 archivos WAV y el directorio `/sounds/`.
 
@@ -44,21 +48,25 @@ En concreto, no modifiquéis `RECORD_BUTTON_PIN`, `POWER_BUTTON_PIN`, las consta
 `AUDIO_SAMPLE_RATE`, `AUDIO_BITS_PER_SAMPLE`, `AUDIO_CHUNK_BYTES`,
 `RECORDING_FILE_PATH` ni `RESPONSE_AUDIO_FILE_PATH`.
 
-La excepción es `DEVICE_ID`. La plantilla se entregará con este valor de ejemplo:
+La plantilla se entrega con estos valores de ejemplo:
 
 ```cpp
 const char *const DEVICE_ID = "ratonX";
+const char *const DEFAULT_WIFI_SSID = "hackEPSX";
+const char *const DEFAULT_WIFI_PASS = "reto.vallcompanysX";
 ```
 
-Antes de cargar firmware, sustituid únicamente la `X` por el número que aparece en la
-pegatina de vuestro reloj. Por ejemplo, si la etiqueta indica `raton4`:
+Antes de cargar firmware, sustituid la `X` de los tres valores por el número que aparece
+en la pegatina de vuestro reloj. Por ejemplo, si la etiqueta indica `raton4`:
 
 ```cpp
 const char *const DEVICE_ID = "raton4";
+const char *const DEFAULT_WIFI_SSID = "hackEPS4";
+const char *const DEFAULT_WIFI_PASS = "reto.vallcompanys4";
 ```
 
-No renombréis ni eliminéis la variable. Si cargáis un `DEVICE_ID` incorrecto, el reloj
-enviará y recibirá la conversación de otro equipo.
+No renombréis ni eliminéis estas variables. Si cargáis valores incorrectos, el reloj no
+podrá conectarse o enviará y recibirá la conversación de otro equipo.
 
 Después de una modificación visual, el reloj debe seguir pudiendo grabar y enviar audio,
 mostrar y reproducir respuestas, consultar recordatorios y cerrar una alarma con el

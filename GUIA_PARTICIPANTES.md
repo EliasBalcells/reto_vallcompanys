@@ -33,8 +33,10 @@ Las guías de cada agente explican los datos y los endpoints disponibles. Sus ar
 Para aprender a grabar, cancelar audios y usar los controles del reloj, consultad [GUIA_RELOJ.md](GUIA_RELOJ.md).
 
 La organización proporciona el reloj asignado, su cable USB, un móvil con acceso de
-pruebas a VallChat y `ngrok.exe`. El móvil sirve únicamente como referencia funcional;
-consultad [GUIA_VALLCHAT_MOVIL.md](GUIA_VALLCHAT_MOVIL.md) para probarlo.
+pruebas a VallChat y `ngrok.exe`. Ese mismo móvil comparte la conexión de datos con el
+reloj: mantened activados sus datos móviles y su zona Wi-Fi mientras usáis el reloj.
+No necesitáis configurar la Wi-Fi ni cargar firmware para completar el reto obligatorio.
+Consultad [GUIA_VALLCHAT_MOVIL.md](GUIA_VALLCHAT_MOVIL.md) para probar VallChat.
 
 ## Uso de herramientas de IA
 
@@ -242,6 +244,13 @@ El código del firmware está en `watch_chatbot/`. Consultad
 [GUIA_PERSONALIZACION_RELOJ.md](watch_chatbot/GUIA_PERSONALIZACION_RELOJ.md) antes de
 modificarlo. Las mejoras deben conservar la grabación y envío de audio, las respuestas
 de voz, los recordatorios, los controles físicos y la conexión del reloj.
+
+## Mejoras libres de agentes
+
+Cuando hayáis completado todas las reglas obligatorias y, si lo deseáis, la mejora visual
+del reloj, podéis añadir funcionalidades propias a `PedidoPienso` o `Recordatorios`.
+Las mejoras útiles y bien integradas que respeten los contratos existentes contarán como
+criterio de desempate.
 
 ## Configuración mínima
 
