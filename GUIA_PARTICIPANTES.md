@@ -52,24 +52,10 @@ repositorio original.
 
 1. Un miembro del equipo crea el fork desde GitHub.
 2. Clonad el fork en el ordenador donde trabajaréis.
-3. Cread una rama con el `DEVICE_ID` de vuestro reloj, por ejemplo `raton4`.
-4. Implementad el reto y subid los cambios a esa rama.
-5. Entregad la URL de vuestro fork indicando la rama del reloj asignado.
+3. Implementad el reto y subid los cambios.
+4. Entregad la URL de vuestro fork.
 
-Ejemplo de comandos, después de clonar vuestro fork:
-
-```powershell
-cd reto_vallcompanys
-git switch -c raton4
-# Trabajad en la solución.
-git add .
-git commit -m "Entrega reto raton4"
-git push -u origin raton4
-```
-
-Si el comando `git` no está disponible, instalad Git para Windows antes de clonar el
-repositorio. Un representante del equipo puede encargarse de crear la rama y subir la
-entrega.
+Recordad que vuestro repositorio tiene que ser público ya que la empresa tiene que poder acceder.
 
 ## Cómo funciona el sistema
 

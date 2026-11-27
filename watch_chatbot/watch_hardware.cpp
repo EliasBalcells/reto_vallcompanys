@@ -81,8 +81,7 @@ void prepareIdlePeripherals() {
 
 void rearmButtonsAfterWake() {
   recordButton.begin();
-  pinMode(POWER_BUTTON_PIN, INPUT_PULLDOWN);
-  powerButton.begin(digitalRead(POWER_BUTTON_PIN));
+  beginPowerButton();
   buttonPressStartedMs = millis();
   powerButtonPressStartedMs = millis();
   bootVolumeAdjustActive = false;
@@ -414,25 +413,6 @@ bool readTouchPoint(TouchPoint &point) {
   point.x = (uint16_t)(((coords[0] & TOUCH_COORD_HIGH_MASK) << 8) | coords[1]);
   point.y = (uint16_t)(((coords[2] & TOUCH_COORD_HIGH_MASK) << 8) | coords[3]);
   return true;
-}
-
-bool readPowerButtonLevel(int &level) {
-  level = digitalRead(POWER_BUTTON_PIN);
-  return true;
-}
-
-void updatePowerButton() {
-  int level = LOW;
-  if (!readPowerButtonLevel(level)) {
-    return;
-  }
-
-  if (!powerButtonDetected && level == HIGH) {
-    powerButtonDetected = true;
-    USBSerial.println("PWR detectado en GPIO10 (HIGH al pulsar)");
-  }
-
-  powerButton.update(level);
 }
 
 void handleTouchScroll() {

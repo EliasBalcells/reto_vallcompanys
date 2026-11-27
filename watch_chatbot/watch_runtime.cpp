@@ -14,7 +14,8 @@ bool handleChatHistoryClearGesture() {
     return true;
   }
 
-  if (appState == STATE_IDLE && recordButton.isPressed() && powerButton.isPressed()) {
+  if (appState == STATE_IDLE && recordButton.isPressed() &&
+      (powerButton.isPressed() || powerButton.pressedEvent)) {
     clearChatHistory();
     chatHistoryClearGestureHandled = true;
     return true;
@@ -32,11 +33,9 @@ void initializeWatchApplication() {
   const bool wokeFromDeepSleepButton = (wakeCause == ESP_SLEEP_WAKEUP_EXT0 || wakeCause == ESP_SLEEP_WAKEUP_EXT1);
 
   rtc_gpio_deinit((gpio_num_t)RECORD_BUTTON_PIN);
-  rtc_gpio_deinit((gpio_num_t)POWER_BUTTON_PIN);
 
   recordButton.begin();
-  pinMode(POWER_BUTTON_PIN, INPUT_PULLDOWN);
-  powerButton.begin(digitalRead(POWER_BUTTON_PIN));
+  beginPowerButton();
 
   if (!gfx->begin()) {
     USBSerial.println("gfx->begin() failed!");
@@ -51,9 +50,6 @@ void initializeWatchApplication() {
   USBSerial.println(FIRMWARE_TAG);
   USBSerial.print("Wake cause: ");
   USBSerial.println((int)wakeCause);
-  USBSerial.println("PWR esperado en GPIO10, nivel HIGH al pulsar");
-  USBSerial.print("PWR inicial GPIO10=");
-  USBSerial.println(digitalRead(POWER_BUTTON_PIN));
   initTouchController();
   setDisplayPowerState(true);
   loadWiFiCredentials();
@@ -93,7 +89,6 @@ void runWatchApplicationLoop() {
   if (powerButton.pressedEvent) {
     markUserInteraction();
     USBSerial.println("PWR pressed");
-    powerButtonPressStartedMs = millis();
   }
 
   if (buttonsBlockedAfterWake) {

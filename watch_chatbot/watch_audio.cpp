@@ -643,18 +643,17 @@ bool playWavFileFromSd(const char *filePath, bool updateUi, const String& status
   USBSerial.println(previewSize - WAV_HEADER_SIZE);
 
   bool bootPressedPrev = false;
-  bool powerPressedPrev = false;
   bool bootAdjusting = false;
   bool powerAdjusting = false;
   uint32_t bootPressedMs = 0;
-  uint32_t powerPressedMs = 0;
   uint32_t lastBootStepMs = 0;
   uint32_t lastPowerStepMs = 0;
   size_t totalPlayed = 0;
   while (previewFile.available()) {
+    updatePowerButton();
     const uint32_t now = millis();
     const bool bootPressed = (digitalRead(RECORD_BUTTON_PIN) == LOW);
-    const bool powerPressed = (digitalRead(POWER_BUTTON_PIN) == HIGH);
+    const bool powerPressed = powerButton.isPressed();
 
     if (bootPressed && !bootPressedPrev) {
       bootPressedMs = now;
@@ -678,12 +677,12 @@ bool playWavFileFromSd(const char *filePath, bool updateUi, const String& status
       }
     }
 
-    if (powerPressed && !powerPressedPrev) {
-      powerPressedMs = now;
+    if (powerButton.pressedEvent) {
       powerAdjusting = false;
       lastPowerStepMs = 0;
-    } else if (!powerPressed && powerPressedPrev) {
-      const uint32_t powerHeldMs = now - powerPressedMs;
+    }
+    if (powerButton.releasedEvent) {
+      const uint32_t powerHeldMs = now - powerButtonPressStartedMs;
       if (!powerAdjusting && powerHeldMs < BUTTON_VOLUME_HOLD_START_MS) {
         USBSerial.println("Reproduccion detenida por PWR");
         if (stoppedByUser != nullptr) {
@@ -692,12 +691,11 @@ bool playWavFileFromSd(const char *filePath, bool updateUi, const String& status
         break;
       }
       powerAdjusting = false;
-      powerPressedMs = 0;
       lastPowerStepMs = 0;
     }
 
     if (powerPressed) {
-      if (!powerAdjusting && (now - powerPressedMs) >= BUTTON_VOLUME_HOLD_START_MS) {
+      if (!powerAdjusting && (now - powerButtonPressStartedMs) >= BUTTON_VOLUME_HOLD_START_MS) {
         powerAdjusting = true;
         lastPowerStepMs = 0;
       }
@@ -709,7 +707,6 @@ bool playWavFileFromSd(const char *filePath, bool updateUi, const String& status
     }
 
     bootPressedPrev = bootPressed;
-    powerPressedPrev = powerPressed;
     handleTouchScroll();
 
     const size_t bytesToRead = min((size_t)AUDIO_CHUNK_BYTES, (size_t)previewFile.available());
@@ -728,6 +725,8 @@ bool playWavFileFromSd(const char *filePath, bool updateUi, const String& status
     delay(1);
   }
 
+  // Playback consumes PWR; the caller must not act on the same release again.
+  powerButton.pressedEvent = powerButton.releasedEvent = false;
   previewFile.close();
   USBSerial.print("WAV reproducido, bytes: ");
   USBSerial.println(totalPlayed);

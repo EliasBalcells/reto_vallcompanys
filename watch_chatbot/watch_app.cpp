@@ -16,10 +16,10 @@ Arduino_GFX *gfx = new Arduino_CO5300(
 );
 Arduino_CO5300 *amoled = static_cast<Arduino_CO5300 *>(gfx);
 
-const char *const DEVICE_ID = "ratonX";
+const char *const DEVICE_ID = "raton7";
 
-const char *const DEFAULT_WIFI_SSID = "hackEPSX";
-const char *const DEFAULT_WIFI_PASS = "reto.vallcompanysX";
+const char *const DEFAULT_WIFI_SSID = "HackEPS7";
+const char *const DEFAULT_WIFI_PASS = "reto.vallcompanys7";
 const char *const SERVER_URL = "https://informaticaia.vallcompanys.es/ask";
 
 const char *const FIRMWARE_TAG = "AudioSD32";
@@ -93,7 +93,6 @@ const int TOUCH_HOLD_MOVE_TOLERANCE_PX = 18;
 const uint32_t SCREEN_DIM_TIMEOUT_MS = 10000;
 const uint32_t DEEP_SLEEP_TIMEOUT_MS = 60000;
 const uint32_t WIFI_CONNECT_RETRY_MS = 15000;
-const int POWER_BUTTON_PIN = 10;
 const uint8_t DISPLAY_ACTIVE_BRIGHTNESS = 146;
 const uint8_t DISPLAY_BRIGHTNESS_MIN = 24;
 const uint8_t DISPLAY_BRIGHTNESS_MAX = 160;
@@ -236,7 +235,6 @@ uint8_t displayBrightnessLevel = DISPLAY_ACTIVE_BRIGHTNESS;
 bool touchDown = false;
 bool bootVolumeAdjustActive = false;
 bool powerVolumeAdjustActive = false;
-bool powerButtonDetected = false;
 bool displayDimmed = false;
 bool screenLocked = false;
 bool buttonsBlockedAfterWake = false;

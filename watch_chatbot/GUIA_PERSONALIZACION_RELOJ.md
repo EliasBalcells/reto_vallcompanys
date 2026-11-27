@@ -38,12 +38,12 @@ En `watch_app.cpp`, conservad estas constantes de conectividad y recordatorios:
 
 La única modificación permitida en `DEVICE_ID`, `DEFAULT_WIFI_SSID` y
 `DEFAULT_WIFI_PASS` es sustituir la `X` por el número de vuestra etiqueta. Por ejemplo,
-para `raton5` deben quedar `raton5`, `hackEPS5` y `reto.vallcompanys5`.
+para `raton5` deben quedar `raton5`, `HackEPS5` y `reto.vallcompanys5`.
 
 También debéis conservar la configuración de audio, los pines I2S, las rutas de
 archivos WAV y el directorio `/sounds/`.
 
-En concreto, no modifiquéis `RECORD_BUTTON_PIN`, `POWER_BUTTON_PIN`, las constantes
+En concreto, no modifiquéis `RECORD_BUTTON_PIN`, la lectura de PWR por el AXP2101, las constantes
 `TOUCH_*`, `DISPLAY_*`, `AUDIO_I2S_*`, `AUDIO_ENABLE_PIN`, `AUDIO_I2C_PORT`,
 `AUDIO_SAMPLE_RATE`, `AUDIO_BITS_PER_SAMPLE`, `AUDIO_CHUNK_BYTES`,
 `RECORDING_FILE_PATH` ni `RESPONSE_AUDIO_FILE_PATH`.
@@ -52,7 +52,7 @@ La plantilla se entrega con estos valores de ejemplo:
 
 ```cpp
 const char *const DEVICE_ID = "ratonX";
-const char *const DEFAULT_WIFI_SSID = "hackEPSX";
+const char *const DEFAULT_WIFI_SSID = "HackEPSX";
 const char *const DEFAULT_WIFI_PASS = "reto.vallcompanysX";
 ```
 
@@ -61,7 +61,7 @@ en la pegatina de vuestro reloj. Por ejemplo, si la etiqueta indica `raton4`:
 
 ```cpp
 const char *const DEVICE_ID = "raton4";
-const char *const DEFAULT_WIFI_SSID = "hackEPS4";
+const char *const DEFAULT_WIFI_SSID = "HackEPS4";
 const char *const DEFAULT_WIFI_PASS = "reto.vallcompanys4";
 ```
 
