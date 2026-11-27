@@ -16,10 +16,10 @@ Arduino_GFX *gfx = new Arduino_CO5300(
 );
 Arduino_CO5300 *amoled = static_cast<Arduino_CO5300 *>(gfx);
 
-const char *const DEVICE_ID = "raton7";
+const char *const DEVICE_ID = "ratonX";
 
-const char *const DEFAULT_WIFI_SSID = "HackEPS7";
-const char *const DEFAULT_WIFI_PASS = "reto.vallcompanys7";
+const char *const DEFAULT_WIFI_SSID = "HackEPSX";
+const char *const DEFAULT_WIFI_PASS = "reto.vallcompanysX";
 const char *const SERVER_URL = "https://informaticaia.vallcompanys.es/ask";
 
 const char *const FIRMWARE_TAG = "AudioSD32";
