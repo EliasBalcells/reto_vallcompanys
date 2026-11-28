@@ -147,6 +147,21 @@ def crear_blueprint(brain_api_factory, logger=None):
                 logger.exception("dashboard: planificación de silos")
             return jsonify({"granjas": [], "error": str(exc)}), 502
 
+    @bp.route("/api/presentes", methods=["GET"])
+    def api_presentes():
+        """Personas presentes en cada granja según el fichador maestro (Tempo simulado)."""
+        from PedidoPienso import presencia
+
+        api = brain_api_factory()
+        try:
+            farms = [f for f in api["get_farms"]().get("farms") or [] if f.get("Vigente") is not False]
+            gente = presencia.presentes(farms)
+        except Exception as exc:
+            if logger:
+                logger.exception("dashboard: presentes")
+            return jsonify({"presentes": [], "error": str(exc)}), 502
+        return jsonify({"presentes": gente, "aviso": presencia.AVISO})
+
     @bp.route("/api/granjas", methods=["GET"])
     def api_granjas():
         try:
