@@ -92,6 +92,15 @@ Medido contra el Brain real (mediana de 3 ejecuciones):
 
 Se desactiva con la variable de entorno `BRAIN_PREFETCH=0`. Los tests de `tests/` y de la validación de PedidoPienso la desactivan, porque comprueban cada lectura contra un Brain falso; la caché tiene sus propios tests (`tests/test_brain_cache.py`).
 
+## Panel web de pedidos
+
+Con `app.py` en marcha, abre **http://127.0.0.1:5000/dashboard** (o la URL de ngrok + `/dashboard`).
+
+- **Pedidos**: los que crea el agente aparecen al momento (refresca cada 3 s), con líneas por pienso y silo.
+- **Granjas vigentes**: lote (animales y días), etapa actual con mínimo y máximo, y silos con lo que llevó el último pedido.
+
+Brain no permite listar pedidos, así que el panel solo muestra los creados por este servidor desde que existe el panel. Se guardan en `dashboard/data/pedidos.sqlite3`, que no se sube a git. Si la demo se hace desde otro ordenador, el panel empieza vacío.
+
 ## Guion de demo (5 minutos)
 
 1. **Recordatorio**: BOOT, «avísame dentro de dos minutos», BOOT; confirmar con «sí». A los dos minutos suena la alarma; PWR la cierra.

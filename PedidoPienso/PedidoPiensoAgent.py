@@ -2953,13 +2953,21 @@ class PedidoPiensoAgent:
             for linea in pedido["Lineas"]
             for r in linea["LineasPienso"]
         ]
-        return self.brain_api["create_pedido"](
+        resultado = self.brain_api["create_pedido"](
             granja=pedido["Granja"],
             fecha_pedido=pedido["FechaPedido"],
             lote_granja=pedido["LoteGranja"],
             lines=lines,
             observaciones=pedido.get("Observaciones", ""),
         )
+        # Dashboard: Brain no deja listar pedidos, así que apuntamos los que creamos.
+        # Si falla el registro, el pedido ya está creado en Brain: solo se avisa en el log.
+        try:
+            from dashboard import store
+            store.record_pedido(resultado, pedido)
+        except Exception as exc:
+            self.log("dashboard: no se pudo registrar el pedido: %s", exc)
+        return resultado
 
     def should_end_conversation_after_create(self, created_result):
         # Seguimos dentro del agente por si quiere hacer otro pedido.

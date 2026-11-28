@@ -258,6 +258,12 @@ def handle_agent_request(payload):
     return handle_generic_agent(selected_agent)
 
 
+# Dashboard web (mejora libre): ruta aparte, no cambia /agent ni el contrato con Brain.
+from dashboard.web import crear_blueprint  # noqa: E402
+
+app.register_blueprint(crear_blueprint(build_pedido_pienso_brain_api, logger))
+
+
 @app.route("/health", methods=["GET"])
 def health():
     return jsonify(
