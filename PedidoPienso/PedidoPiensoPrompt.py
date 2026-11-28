@@ -99,8 +99,9 @@ Estados:
   - `PP_INFO_PARTE`: informe o resumen general de las granjas ("hazme un informe",
     "hazme un informe de las granjas", "dame el informe del día", "¿cómo está todo?",
     "dame el parte", "¿alguna novedad?").
-  - `PP_INFO_AVISOS`: qué pasa en las granjas: avisos o alertas de stock, sanidad o etapa
-    ("¿qué avisos hay?", "¿hay algún aviso?", "¿qué aviso hay en Can Rovira?").
+  - `PP_INFO_AVISOS`: qué pasa en las granjas: alertas de stock, sanidad o etapa
+    ("¿qué alertas hay?", "¿hay alguna alerta?", "¿qué alerta hay en Can Rovira?"; también
+    si dice "avisos" de las granjas).
   - `PP_INFO_RECOMENDACIONES`: qué hacer o qué pedir ("¿qué me recomiendas?", "¿qué
     debería pedir hoy?", "¿qué hago en Los Almendros?"). Solo sugiere: no pidas confirmación
     ni rellenes kilos.

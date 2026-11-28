@@ -64,7 +64,7 @@ class MotorTest(unittest.TestCase):
         self.assertIn("Sin lote activo: E.", texto)
         self.assertIn("1 al día.", texto)
         self.assertEqual(voz, "1 crítica: A, stock para 1 día. 2 a revisar: B y C. 1 puede avanzar: D. Sin lote activo: E.")
-        self.assertEqual(rec.avisos(rec.analizar([ficha(dias=20)])), ("Sin avisos: todas las granjas están al día.", "Sin avisos."))
+        self.assertEqual(rec.avisos(rec.analizar([ficha(dias=20)])), ("Sin alertas: todas las granjas están al día.", "Sin alertas."))
 
     def test_aviso_de_una_granja_da_todos_los_motivos(self):
         h = rec.analizar([ficha("A", dias=1, incidencias=2, bajas=True)])[0]
@@ -134,7 +134,7 @@ class StockTest(BaseLocalTest):
 
 class AgenteTest(BaseLocalTest):
     def test_avisos_en_general_dicen_nivel_y_motivo(self):
-        r = turno(self.brain, None, "¿qué avisos hay?", llm("PP_INFO_AVISOS"))
+        r = turno(self.brain, None, "¿qué alertas hay?", llm("PP_INFO_AVISOS"))
         self.assertIn("1 crítica: Can Rovira (stock para unos 3 días).", r["reply"])
         self.assertIn("Sin lote activo: La Pradera.", r["reply"])
         self.assertNotIn("Sugiero", r["reply"])
@@ -142,7 +142,7 @@ class AgenteTest(BaseLocalTest):
         self.assertFalse(r["delete_conversation"])
 
     def test_aviso_de_una_granja_da_el_detalle(self):
-        r = turno(self.brain, None, "¿qué aviso hay en can rovira?", llm("PP_INFO_AVISOS", pedido("can rovira")))
+        r = turno(self.brain, None, "¿qué alerta hay en can rovira?", llm("PP_INFO_AVISOS", pedido("can rovira")))
         self.assertTrue(r["reply"].startswith("Can Rovira (crítico): stock para unos 3 días."), r["reply"])
         self.assertEqual(r["voice_reply"], "Can Rovira: crítico, stock para unos 3 días.")
 
@@ -154,7 +154,7 @@ class AgenteTest(BaseLocalTest):
         self.assertTrue(r["reply"].startswith("Los Almendros: pide "), r["reply"])
 
     def test_si_el_llm_lo_toma_por_saludo_lo_recoge_la_red_de_seguridad(self):
-        for frase, empieza in (("¿hay algún aviso?", "1 crítica"), ("¿qué alertas hay?", "1 crítica"),
+        for frase, empieza in (("¿hay alguna alerta?", "1 crítica"), ("¿hay algún aviso?", "1 crítica"), ("¿qué alertas hay?", "1 crítica"),
                                ("¿qué debería pedir hoy?", "Te recomiendo"), ("dame las recomendaciones", "Te recomiendo")):
             r = turno(self.brain, None, frase, llm("PP_WAITING_REQUEST"))
             self.assertEqual(r["agent_state"]["ModelParms"]["Estado"], "PP_WAITING_REQUEST", frase)
