@@ -4,9 +4,14 @@ No llaman a Brain, no importan app.py y no crean pedidos.
 """
 
 import copy
+import os
 import unittest
 
-from PedidoPienso.PedidoPiensoAgent import PedidoPiensoAgent
+# Estos tests asumen que cada lectura llega al Brain falso justo cuando se pide;
+# la caché y la precarga (common/brain_cache.py) tienen sus propios tests.
+os.environ["BRAIN_PREFETCH"] = "0"
+
+from PedidoPienso.PedidoPiensoAgent import PedidoPiensoAgent  # noqa: E402
 
 
 def granja(codigo, tipo, vigente=True, nombre="Granja"):
