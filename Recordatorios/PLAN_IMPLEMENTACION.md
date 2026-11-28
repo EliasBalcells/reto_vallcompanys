@@ -2,6 +2,21 @@
 
 Branca: `feat/recordatorios`. Fitxers que toquem: `Recordatorios/ReminderAgent.py`, `Recordatorios/ReminderPrompt.py` i fitxers nous dins `Recordatorios/` (mai `app.py`).
 
+## Estructura de mòduls
+
+| Fitxer | Responsabilitat |
+|---|---|
+| `ReminderAgent.py` | Orquestració: màquina d'estats, efectes (crear, llistar, cancel·lar) |
+| `constants.py` | Estats, tons, frases de sortida/confirmació, límits |
+| `validation.py` | `validate_reminder` (data, hora, futur, to) i `reminder_key` |
+| `reminder_state.py` | Estat per defecte i normalització de la resposta de l'LLM |
+| `reminder_queries.py` | Llistar actius, etiquetes, ordinals i filtres per cancel·lar |
+| `datetime_utils.py`, `text_utils.py` | Utilitats pures de data/hora i text |
+| `messages.py` | Missatges d'usuari (castellà) |
+| `tests/` | Tests unitaris sense xarxa (`unittest`) |
+
+Codi i comentaris en anglès; només els missatges per a l'usuari i el prompt són en castellà.
+
 ## Principi de disseny
 
 L'LLM només **interpreta** el que diu l'usuari (extreu text, data, hora, to, intenció). El **codi decideix**:

@@ -252,5 +252,36 @@ class CancelTests(unittest.TestCase):
         self.assertIn("No tienes", result["reply"])
 
 
+class EdgeCaseTests(unittest.TestCase):
+    def test_malformed_brain_response_is_not_reported_as_created(self):
+        class NoId(FakeBrain):
+            def create_reminder(self, **kw):
+                return {"reminder": {}}
+
+        prev = llm("REM_CONFIRM", fecha="20-08-2027", hora="10:00", validado="Si")
+        result, _ = run(
+            "si", llm("REM_CREATE", fecha="20-08-2027", hora="10:00", validado="Si"), prev, brain=NoId()
+        )
+        self.assertEqual(state_of(result), "REM_CONFIRM")
+        self.assertFalse(result["delete_conversation"])
+
+    def test_previous_state_of_another_agent_is_ignored(self):
+        other = {"ModelName": "PedidoPienso", "ModelParms": {"Estado": "PP_CONFIRM"}}
+        result, brain = run("si", llm("REM_CREATE", fecha="20-08-2027", hora="10:00"), other)
+        self.assertEqual(state_of(result), "REM_CONFIRM")
+        self.assertEqual(brain.created, [])
+
+    def test_exit_while_confirming(self):
+        prev = llm("REM_CONFIRM", fecha="20-08-2027", hora="10:00", validado="Si")
+        result, brain = run("salir", llm("REM_CONFIRM", fecha="20-08-2027", hora="10:00"), prev)
+        self.assertTrue(result["delete_conversation"])
+        self.assertEqual(brain.created, [])
+
+    def test_validated_flag_from_llm_is_not_trusted(self):
+        result, brain = run("x", llm("REM_CREATE", fecha="20-08-2027", hora="10:00", validado="Si"))
+        self.assertEqual(brain.created, [])
+        self.assertEqual(state_of(result), "REM_CONFIRM")
+
+
 if __name__ == "__main__":
     unittest.main()
