@@ -50,7 +50,9 @@ class SugerenciasTest(unittest.TestCase):
         ]
         # CC-21 es principal de la etapa 2 en el catálogo: no se ofrece en la 1.
         # CC-11M es medicado y esta es la última etapa.
-        self.assertEqual(agente(brain_engorde(rows)).piensosPermitidos("0002")["piensos"], [])
+        # Solo queda CC-SEC, el secundario de la etapa 1 (los secundarios salen del catálogo).
+        opciones = agente(brain_engorde(rows)).piensosPermitidos("0002")["piensos"]
+        self.assertEqual([codigo for codigo, _ in opciones], ["CC-SEC"])
 
     def test_la_pista_sigue_si_infogranja_no_puede(self):
         brain = brain_engorde([fila_etapa(1, "CC-11", real=0, prevista=100000)])
@@ -81,8 +83,9 @@ class SugerenciasTest(unittest.TestCase):
         minimo = quien.validatePedido(pedido(granja="0002", lote="03", pienso="CC-21", kilos=6000))
         self.assertEqual(minimo["codigo"], "etapa_minimo")
         motivo, voz = quien._motivo_con_sugerencia(minimo, pedido(granja="0002", lote="03", pienso="CC-21", kilos=6000))
-        self.assertIn("Puedes pedir CC-11 (hasta 27000 kg).", motivo)
-        self.assertIn("Puedes pedir CC-11.", voz)
+        # CC-SEC es secundario de la etapa 1 en el catálogo: se ofrece con su pendiente.
+        self.assertIn("Puedes pedir CC-11 (hasta 27000 kg) o CC-SEC (hasta 25000 kg).", motivo)
+        self.assertIn("Puedes pedir CC-11.", voz)  # la voz solo nombra la primera opción
 
     def test_la_coletilla_tambien_sale_de_la_voz(self):
         brain = brain_engorde([fila_etapa(1, "CC-11", real=0, prevista=100000)])
