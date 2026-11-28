@@ -1,5 +1,5 @@
 """Helpers to list reminders and pick one to cancel."""
-from .constants import MAX_LISTED, ORDINALS
+from .constants import FETCH_LIMIT, MAX_LISTED, ORDINALS
 from .datetime_utils import format_date, format_time, parse_date, parse_time, split_iso
 from .text_utils import as_text, normalize_phrase
 
@@ -64,3 +64,34 @@ def filter_by_fields(candidates, reminder):
             continue
         matches.append(item)
     return matches
+
+
+def find_target(items, previous_candidates, user_text, criteria):
+    """Pick the reminder the user means among `items`.
+
+    Returns (target, matches). `target` is set when exactly one reminder fits;
+    otherwise `matches` is the ambiguous/empty match list, or None when the user
+    gave no criteria at all.
+    """
+    candidates = items
+    if previous_candidates:
+        # The user saw a numbered list: "the second one" refers to it.
+        by_id = {str(r.get("reminder_id")): r for r in items}
+        listed = [by_id[c["id"]] for c in previous_candidates if c.get("id") in by_id]
+        target = pick_by_ordinal(user_text, listed)
+        if target is not None:
+            return target, None
+        candidates = listed or items
+
+    matches = filter_by_fields(candidates, criteria)
+    if matches is not None and len(matches) == 1:
+        return matches[0], matches
+    if matches is None and len(candidates) == 1:
+        return candidates[0], None
+    return None, matches
+
+
+def has_reminder_at(brain_api, fecha, hora):
+    """True if an active reminder already exists at that date and time."""
+    items = fetch_active(brain_api, FETCH_LIMIT)
+    return any(split_iso(r.get("scheduled_at")) == (fecha, hora) for r in items)

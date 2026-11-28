@@ -1,5 +1,5 @@
 """Date and time parsing/formatting helpers."""
-from datetime import datetime
+from datetime import datetime, timedelta
 
 DATE_FORMATS = ("%d-%m-%Y", "%Y-%m-%d", "%d/%m/%Y", "%d.%m.%Y")
 TIME_FORMATS = ("%H:%M", "%H:%M:%S", "%H.%M")
@@ -47,3 +47,21 @@ def split_iso(value):
     except ValueError:
         return str(value or ""), ""
     return format_date(parsed), format_time(parsed)
+
+
+MONTHS = (
+    "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+    "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+)
+
+
+def spoken_date(date_value, today):
+    """Natural Spanish date for speech: 'hoy', 'mañana' or 'el 20 de agosto'."""
+    if date_value == today:
+        return "hoy"
+    if date_value == today + timedelta(days=1):
+        return "mañana"
+    text = f"el {date_value.day} de {MONTHS[date_value.month - 1]}"
+    if date_value.year != today.year:
+        text += f" de {date_value.year}"
+    return text
