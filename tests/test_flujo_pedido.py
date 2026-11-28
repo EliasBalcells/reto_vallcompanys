@@ -12,6 +12,7 @@ from PedidoPienso.PedidoPiensoAgent import PedidoPiensoAgent
 FARMS = [
     {"Granja": "0009", "Nombre": "Los Olivos", "TipoGranja": "ENGORDE", "Localidad": "Lleida", "Vigente": True},
     {"Granja": "0004", "Nombre": "Mas Pla", "TipoGranja": "MADRES", "Localidad": "Tarrega", "Vigente": True},
+    {"Granja": "0012", "Nombre": "Can Roig", "TipoGranja": "ENGORDE", "Localidad": "Mollerussa", "Vigente": False},
 ]
 PIENSOS = [
     {"Pienso": "CC-31", "Descripcion": "Crecimiento engorde", "Principal": True, "Medicado": False, "Etapa": 3},
@@ -23,9 +24,29 @@ LOTS = {"0009": [{"Granja": "0009", "Lote": "03", "Estado": True}],
         "0004": [{"Granja": "0004", "Lote": "01", "Estado": True}, {"Granja": "0004", "Lote": "02", "Estado": True}]}
 
 
+PROGRAMS = {
+    "0009": {"program_type": "ENGORDE", "farm": "0009", "rows": [
+        {"Granja": "0009", "Pienso": "CC-31", "Descripcion": "Crecimiento", "Etapa": 3,
+         "Prevista": 25000, "Real": 5000, "DesvioInf": 25, "Desvio": 40},
+        {"Granja": "0009", "Pienso": "CC-32", "Descripcion": "Acabado", "Etapa": 4,
+         "Prevista": 25000, "Real": 0, "DesvioInf": 25, "Desvio": 40},
+    ]},
+    "0004": {"program_type": "MADRES", "farm": "0004", "rows": []},
+}
+
+
+def _get_farm(codigo):
+    for f in FARMS:
+        if f["Granja"] == codigo:
+            return {"farm": f}
+    raise RuntimeError("404")
+
+
 class FakeBrain(dict):
     def __init__(self):
         super().__init__(
+            get_farm=_get_farm,
+            get_farm_program=lambda g: {"program": PROGRAMS[g]},
             get_farms=lambda vigente_only=True: {"farms": FARMS},
             get_piensos=lambda: {"piensos": PIENSOS},
             get_farm_silos=lambda g: {"silos": SILOS.get(g, [])},
@@ -126,6 +147,13 @@ class FlujoTest(unittest.TestCase):
         self.assertIn("01", r["reply"])
         self.assertIn("02", r["reply"])
         self.assertEqual(r["agent_state"]["ModelParms"]["Pedido"][0]["LoteGranja"], "")
+
+    def test_granja_no_vigente_rechaza_sin_crear(self):
+        lineas = [{"Pienso": "CC-31", "LineasPienso": [{"Kilos": "6000", "Silo": "1"}]}]
+        r = turno(self.brain, None, "x", llm("PP_CONFIRM", pedido("can roig", lineas)))
+        self.assertEqual(r["agent_state"]["ModelParms"]["Estado"], "PP_CAPTURE")
+        self.assertIn("no está vigente", r["reply"])
+        self.assertEqual(self.brain.creados, [])
 
     def test_granja_desconocida_pide_aclaracion(self):
         r = turno(self.brain, None, "granja la luna", llm("PP_CAPTURE", pedido("la luna")))
