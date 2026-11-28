@@ -267,6 +267,13 @@ def _suma_grupos(grupos):
     return total
 
 
+def _lista_silos(silos):
+    """['1'] -> 'en el silo 1'; ['1', '3'] -> 'en los silos 1 y 3'."""
+    if len(silos) == 1:
+        return f"en el silo {silos[0]}"
+    return f"en los silos {', '.join(silos[:-1])} y {silos[-1]}"
+
+
 def _fmt_kg(valor):
     if abs(valor - round(valor)) < 0.05:
         return str(int(round(valor)))
@@ -488,6 +495,7 @@ class PedidoPiensoAgent:
         "PP_INFO_SILOS",
         "PP_INFO_PROGRAM",
         "PP_INFO_PEDIDO",
+        "PP_INFO_SIMULAR",
     }
     VALID_STATES = {
         "PP_WAITING_REQUEST",
@@ -498,6 +506,7 @@ class PedidoPiensoAgent:
         "PP_INFO_SILOS",
         "PP_INFO_PROGRAM",
         "PP_INFO_PEDIDO",
+        "PP_INFO_SIMULAR",
         "PP_EXIT",
     }
 
@@ -646,6 +655,9 @@ class PedidoPiensoAgent:
             # pregunta llega en el Pedido del LLM y solo se usa para la consulta.
             consultado = next((p for p in parms["Pedido"] if isinstance(p, dict)), {})
             self._granja_consulta = _texto(consultado.get("Granja"))
+            # Simulación: el pedido hipotético solo vive en este turno; el pedido
+            # en curso se restaura intacto justo debajo.
+            self._simulacion = copy.deepcopy(consultado) if estado == "PP_INFO_SIMULAR" else None
             parms["Pedido"] = copy.deepcopy(prev_parms.get("Pedido") or [])
             # Al acabar la consulta se vuelve a donde estaba (p. ej. PP_CONFIRM).
             self._estado_previo = (
@@ -2617,8 +2629,13 @@ class PedidoPiensoAgent:
         model_parms["Validado"] = validado_previo if estado_previo == "PP_CONFIRM" else "No"
 
         try:
+            filtrado = self._info_granjas_filtradas() if estado == "PP_INFO_FARMS" else None
             if estado == "PP_INFO_PEDIDO":
                 texto, voz = self._info_pedido()
+            elif estado == "PP_INFO_SIMULAR":
+                texto, voz = self._info_simular()
+            elif filtrado:
+                texto, voz = filtrado
             else:
                 granja, aviso = self._granja_para_consulta(obligatoria=estado != "PP_INFO_FARMS")
                 if aviso:
@@ -2637,6 +2654,157 @@ class PedidoPiensoAgent:
             pregunta = "¿Confirmo el pedido?" if estado_previo == "PP_CONFIRM" else "¿Seguimos con el pedido?"
             texto, voz = f"{texto} {pregunta}", f"{voz} {pregunta}"
         self.set_message(texto, voz)
+
+    # ------------------------------------------------------------------
+    # Consultas sin crear nada: filtros de granjas y simulación de pedido.
+    # ------------------------------------------------------------------
+    def _info_granjas_filtradas(self):
+        """«¿Qué granjas de madres hay en Lleida?». None si la pregunta no filtra
+        o si nombra una granja concreta (entonces vale la ficha de esa granja)."""
+        farms = self.brain_api["get_farms"](vigente_only=False).get("farms") or []
+        nombrada = getattr(self, "_granja_consulta", "")
+        if nombrada and match_granja(nombrada, farms)["status"] == "ok":
+            return None
+        t = normalize(self.userMessageText)
+        tipo = None
+        if re.search(r"\bmadres?\b", t):
+            tipo = "MADRES"
+        elif re.search(r"\bengorde\b", t):
+            tipo = "ENGORDE"
+        lugar = None
+        for loc in sorted({_texto(f.get("Localidad")) for f in farms if _texto(f.get("Localidad"))}):
+            if re.search(r"\b" + re.escape(normalize(loc)) + r"\b", t):
+                lugar = loc
+                break
+        no_vigentes = bool(re.search(r"\bno vigentes?\b|\bde baja\b", t))
+        if not (tipo or lugar or no_vigentes):
+            return None
+
+        elegidas = [
+            f for f in farms
+            if (not tipo or _texto(f.get("TipoGranja")).upper() == tipo)
+            and (not lugar or normalize(f.get("Localidad")) == normalize(lugar))
+            and (f.get("Vigente") is True) != no_vigentes
+        ]
+        n = len(elegidas)
+
+        def descripcion(plural):
+            texto = "no vigente" if no_vigentes else "vigente"
+            texto += "s" if plural else ""
+            if tipo:
+                texto += f" de {tipo.lower()}"
+            if lugar:
+                texto += f" en {lugar.title()}"
+            return texto
+
+        if not elegidas:
+            return f"No hay granjas {descripcion(True)}.", f"No hay granjas {descripcion(True)}."
+        desc = descripcion(n != 1)
+        nombre = "granja" if n == 1 else "granjas"
+        lista = ", ".join(f"{_texto(f.get('Granja'))} {_texto(f.get('Nombre'))}" for f in elegidas[:6])
+        mas = f" y {n - 6} más" if n > 6 else ""
+        return (
+            f"Hay {n} {nombre} {desc}: {lista}{mas}.",
+            f"Hay {n} {nombre} {desc}.",
+        )
+
+    def _info_simular(self):
+        """«¿Si pido 10.000 de CC-31 a Los Almendros, cabe?». Aplica validatePedido
+        a un pedido hipotético. No crea nada ni toca el pedido en curso."""
+        pedido = self._normalizar_pedido(getattr(self, "_simulacion", None) or {})
+        if not pedido["Granja"]:
+            en_curso = (self.chatGPTResponse["ModelParms"].get("Pedido") or [{}])[0]
+            pedido["Granja"] = _texto(en_curso.get("Granja"))
+        if not pedido["Granja"]:
+            return "¿Para qué granja lo simulo?", "¿Para qué granja?"
+        pedido["FechaPedido"] = ""
+
+        aclaracion = self._resolver_granja(pedido)
+        if aclaracion:
+            return aclaracion, aclaracion
+        # Granja inexistente o no vigente: se dice antes de mirar piensos y silos.
+        cabecera = self._validar_simulado(dict(pedido, Lineas=[]))
+        if not cabecera["ok"] and cabecera.get("campo") == "Granja":
+            return f"No se puede: {cabecera['motivo']}", f"No se puede. {cabecera['voz']}"
+        if not pedido["Lineas"] or any(not l["Pienso"] for l in pedido["Lineas"]):
+            return "¿Qué pienso quieres simular?", "¿Qué pienso?"
+        aclaracion = self._resolver_lineas(pedido)
+        if aclaracion:
+            return aclaracion, aclaracion
+
+        repartos = [r for l in pedido["Lineas"] for r in l["LineasPienso"]]
+        for r in repartos:
+            kilos = _parse_kilos(_texto(r.get("Kilos")).replace(".", ""))
+            if kilos is None:
+                return "¿Cuántos kilos quieres simular?", "¿Cuántos kilos?"
+            r["Kilos"] = str(_kilos_salida(kilos))
+        if not repartos:
+            return "¿Cuántos kilos quieres simular?", "¿Cuántos kilos?"
+
+        nombre = self._nombres_granja.get(pedido["Granja"]) or f"la granja {pedido['Granja']}"
+        total = sum(_parse_kilos(r["Kilos"]) or 0 for r in repartos)
+        pienso = pedido["Lineas"][0]["Pienso"]
+        sin_silo = [r for r in repartos if not r["Silo"]]
+
+        if not sin_silo:
+            res = self._validar_simulado(pedido)
+            if res["ok"]:
+                silos = ", ".join(sorted({r["Silo"] for r in repartos}))
+                if isinstance(res["pedido"], list):
+                    n = len(res["pedido"])
+                    return (
+                        f"Sí, se parte en {n} pedidos: {_fmt_kg(total)} kg de {pienso} en {nombre}. No he creado nada.",
+                        f"Sí, se parte en {n} pedidos.",
+                    )
+                return (
+                    f"Sí, cabe: {_fmt_kg(total)} kg de {pienso} en el silo {silos} de {nombre}. No he creado nada.",
+                    "Sí, cabe.",
+                )
+            return f"No se puede: {res['motivo']}", f"No se puede. {res['voz']}"
+
+        if len(repartos) > 1:
+            return "¿En qué silo va cada reparto?", "¿En qué silo?"
+
+        # Un solo reparto sin silo: probamos los silos de la granja.
+        try:
+            silos = self.brain_api["get_farm_silos"](pedido["Granja"]).get("silos") or []
+        except Exception as exc:
+            self.log("simulación: error consultando silos: %s", exc)
+            return MSG_BRAIN_CAIDO, MSG_BRAIN_CAIDO
+        caben, fallos = [], []
+        for s in silos:
+            candidato = copy.deepcopy(pedido)
+            candidato["Lineas"][0]["LineasPienso"][0]["Silo"] = _texto(s.get("Silo"))
+            res = self._validar_simulado(candidato)
+            if res["ok"]:
+                caben.append(_texto(s.get("Silo")))
+            else:
+                fallos.append(res)
+        if caben:
+            lista = _lista_silos(caben)
+            return (
+                f"Sí, cabe: {_fmt_kg(total)} kg de {pienso} en {nombre}, {lista}. No he creado nada.",
+                f"Sí, cabe {lista}.",
+            )
+        if not fallos:
+            return f"{nombre} no tiene silos.", "No tiene silos."
+        otros = [f for f in fallos if f.get("codigo") != "silo_capacidad"]
+        if otros:
+            return f"No se puede: {otros[0]['motivo']}", f"No se puede. {otros[0]['voz']}"
+        mayor = max((_numero(s.get("Capacidad")) or 0) for s in silos)
+        return (
+            f"No se puede: {_fmt_kg(total)} kg no caben en ningún silo (el mayor admite {_fmt_kg(mayor)} kg).",
+            "No cabe en ningún silo.",
+        )
+
+    def _validar_simulado(self, pedido):
+        """validatePedido para una simulación. Con varios lotes activos usa el
+        primero: el lote no cambia si cabe o no."""
+        res = self.validatePedido(pedido)
+        if not res["ok"] and res.get("aclaracion") and res.get("opciones"):
+            pedido["LoteGranja"] = _texto(res["opciones"][0])
+            res = self.validatePedido(pedido)
+        return res
 
     def _granja_para_consulta(self, obligatoria):
         """Granja por la que se pregunta; si no dice ninguna, la del pedido en curso."""

@@ -57,11 +57,17 @@ Estados:
   Si en lugar de aceptar corrige algo, usa `PP_CAPTURE` con el cambio aplicado.
 - Consultas: el usuario pregunta algo sin dar datos nuevos del pedido.
   - `PP_INFO_FARMS`: qué granjas hay, o datos de una granja ("¿qué granjas hay?",
-    "¿la granja 7 está vigente?").
+    "¿la granja 7 está vigente?"). También con filtro por tipo o lugar ("¿qué granjas de
+    madres hay?", "¿qué granjas hay en Lleida?"): en ese caso deja `Pedido` vacío y NO
+    pongas "madres", "engorde" ni el lugar en `Granja`.
   - `PP_INFO_SILOS`: qué silos tiene una granja o su capacidad.
   - `PP_INFO_PROGRAM`: programa de alimentación, etapa, o qué piensos puede pedir
     ("¿qué pienso toca en los almendros?", "¿por qué etapa va?").
   - `PP_INFO_PEDIDO`: cómo va el pedido actual ("¿qué llevo pedido?", "repíteme el pedido").
+  - `PP_INFO_SIMULAR`: pregunta si un pedido cabría sin hacerlo ("¿si pido 10.000 de
+    CC-31 a Los Almendros, cabe?", "¿puedo pedir 8 toneladas de crecimiento 31?"). Rellena
+    `Pedido[0]` SOLO con lo que dice (Granja, Pienso, Kilos y Silo si lo nombra) y no
+    pidas confirmación: es una pregunta, no un pedido. El backend responde si cabe.
   En una consulta, si el usuario nombra una granja, pon SOLO lo que dice en
   `Pedido[0].Granja` y deja el resto vacío; el backend no tocará el pedido en curso.
   Si no nombra ninguna, devuelve el `Pedido` del estado previo sin cambios.
