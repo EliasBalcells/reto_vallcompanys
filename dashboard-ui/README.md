@@ -14,6 +14,8 @@ Node solo se necesita para cambiar el panel.
 | `/dashboard/api/pedidos` | Pedidos creados por este backend (Brain no deja listarlos) |
 | `/dashboard/api/granjas` | Granjas vigentes con lotes, silos y etapa, leídas de Brain |
 | `/dashboard/api/recordatorios` | Alarmas pendientes de este reloj, leídas de Brain |
+| `/dashboard/api/copiloto` | Recomendaciones del copiloto (etiqueta, porqué, pedido sugerido validado y alarma propuesta) |
+| `POST /dashboard/api/copiloto/<granja>/recordatorio` | Programa en el reloj la alarma del copiloto; exige `{"confirmar": true}` y no duplica |
 
 El panel se actualiza solo cada 30 s y tiene botón de refresco. Las cuatro vistas son *Centro de mando*,
 *Tendencias*, *Granjas* y *Recordatorios y avisos*. Los pedidos se guardan en `dashboard/data/` desde que existe el panel.

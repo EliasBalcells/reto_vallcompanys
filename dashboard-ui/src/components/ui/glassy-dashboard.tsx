@@ -42,18 +42,37 @@ export type Granja = {
 
 export type Recordatorio = { reminder_id: string; scheduled_at: string; status: string; text: string; tone: string };
 
+/** Una recomendación del copiloto de reposición (backend: dashboard/copiloto.py). */
+export type Hallazgo = {
+  granja: string;
+  nombre: string;
+  tipo: string | null;
+  etiqueta: "critico" | "bloqueada" | "puede_avanzar" | "revisar" | "al_dia";
+  titulo: string;
+  por_que: string;
+  consumo_ratio: number | null;
+  etapa: number | null;
+  pedido: { validado: boolean; resumen?: string; entrega_texto?: string | null; motivo?: string } | null;
+  recordatorio: { texto: string; scheduled_at: string; cuando_texto: string; tono: string; programado?: boolean } | null;
+};
+
 export interface DashboardData {
   pedidos: Pedido[];
   granjas: Granja[];
   recordatorios: Recordatorio[];
+  copiloto: Hallazgo[];
   actualizado: Date | null;
 }
+
+type DashboardProps = GlassyDashboardProps;
 
 export interface GlassyDashboardProps {
   data: DashboardData;
   loading?: boolean;
   error?: string | null;
   onRefresh?: () => void;
+  /** Programa en el reloj la alarma del copiloto para esa granja (solo tras pulsar el botón). */
+  onProgramar?: (granja: string) => Promise<"creado" | "ya" | "error">;
   backgroundImage?: string;
   backgroundCredit?: { label: string; href: string };
   workspaceName?: string;
@@ -395,6 +414,30 @@ const dashboardStyles = `
 .gd-approval-content strong { font-size: 12px; font-weight: 810; }
 .gd-approval-content small { margin-top: 4px; font-size: 10px; color: var(--gd-muted); }
 .gd-statement .gd-panel-head { margin-block-end: 8px; }
+
+.gd-command-grid > .gd-copiloto { grid-column: 1 / -1; }
+.gd-cop-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px; align-items: start; }
+.gd-cop-list { list-style: none; display: grid; gap: 6px; margin: 0; padding: 0; }
+.gd-cop-row {
+  display: grid; gap: 5px; inline-size: 100%; text-align: start; padding: 10px 12px; border-radius: 13px;
+  border: 1px solid var(--gd-rim); background: var(--gd-inner); color: var(--gd-ink); font: inherit; cursor: pointer;
+}
+.gd-cop-row:hover { background: var(--gd-raised); }
+.gd-cop-row[aria-pressed="true"] { background: var(--gd-raised); border-color: var(--gd-ink); }
+.gd-cop-row:focus-visible, .gd-cop-detail button:focus-visible { outline: 2px solid var(--gd-ink); outline-offset: 2px; }
+.gd-cop-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-inline-size: 0; }
+.gd-cop-top strong { font-size: 12px; font-weight: 810; }
+.gd-cop-row small { font-size: 11px; color: var(--gd-muted); line-height: 1.4; }
+.gd-cop-detail { display: grid; gap: 10px; align-content: start; padding: 13px 15px; border-radius: 15px; border: 1px solid var(--gd-rim); background: var(--gd-inner); }
+.gd-cop-detail h3 { font-size: 13px; font-weight: 810; letter-spacing: -.02em; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gd-cop-detail p { font-size: 12px; line-height: 1.55; color: var(--gd-muted); }
+.gd-cop-block { display: grid; gap: 3px; }
+.gd-cop-block > span { font-size: 10px; font-weight: 810; color: var(--gd-muted); }
+.gd-cop-block > strong { font-size: 12px; font-weight: 810; }
+.gd-cop-block > small { font-size: 11px; color: var(--gd-muted); line-height: 1.45; }
+.gd-cop-action { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+.gd-cop-action [role="status"] { font-size: 11px; color: var(--gd-muted); }
+.gd-cop-foot { margin-block-start: 10px; font-size: 10px; color: var(--gd-muted); line-height: 1.5; }
 
 .gd-table-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; max-inline-size: 100%; }
 .gd-search, .gd-filter {
@@ -1209,7 +1252,82 @@ function FarmTable({ granjas }: { granjas: Granja[] }) {
   </Panel>;
 }
 
-function CommandView({ model, data, work, now, open }: { model: Model; data: DashboardData; work: WorkItem[]; now: Date; open: (view: View) => void }) {
+const COPILOTO_ETIQUETAS: Record<Hallazgo["etiqueta"], { label: string; tone: "teal" | "coral" | "ink" }> = {
+  critico: { label: "Crítico", tone: "coral" },
+  bloqueada: { label: "Bloqueada", tone: "ink" },
+  puede_avanzar: { label: "Puede avanzar", tone: "teal" },
+  revisar: { label: "Revisar", tone: "ink" },
+  al_dia: { label: "Al día", tone: "teal" },
+};
+
+type Programacion = "enviando" | "creado" | "ya" | "error";
+
+/** Copiloto de reposición: lo que conviene hacer hoy, con el porqué y una alarma opcional en el reloj. */
+function Copiloto({ hallazgos, onProgramar }: { hallazgos: Hallazgo[]; onProgramar?: DashboardProps["onProgramar"] }) {
+  const avisos = hallazgos.filter(h => h.etiqueta !== "al_dia");
+  const alDia = hallazgos.length - avisos.length;
+  const [elegida, setElegida] = useState<string | null>(null);
+  const [estado, setEstado] = useState<Record<string, Programacion>>({});
+  const detalle = avisos.find(h => h.granja === elegida) ?? avisos[0];
+
+  const programar = async (granja: string) => {
+    if (!onProgramar) return;
+    setEstado(previo => ({ ...previo, [granja]: "enviando" }));
+    const resultado = await onProgramar(granja);
+    setEstado(previo => ({ ...previo, [granja]: resultado }));
+  };
+
+  const alarma = detalle?.recordatorio;
+  const hecho = detalle && (estado[detalle.granja] === "creado" || estado[detalle.granja] === "ya" || alarma?.programado);
+  const mensaje = detalle && ({
+    creado: "Programada: sonará en el reloj.",
+    ya: "Ya estaba programada en el reloj.",
+    error: "No se ha podido programar. Inténtalo de nuevo.",
+  } as Record<string, string>)[estado[detalle.granja]];
+
+  return <Panel title="Qué hacer hoy" subtitle="Copiloto de reposición · lotes, silos, programa por etapas y consumo" className="gd-copiloto"
+    action={<span className="gd-unit">{avisos.length === 1 ? "1 aviso" : `${avisos.length} avisos`}</span>}>
+    {avisos.length === 0
+      ? <p className="gd-cop-foot">Todo en orden: ninguna granja necesita atención ahora mismo.</p>
+      : <div className="gd-cop-body">
+        <ul className="gd-cop-list" aria-label="Avisos por urgencia">{avisos.map(h => {
+          const etiqueta = COPILOTO_ETIQUETAS[h.etiqueta];
+          return <li key={h.granja}><button type="button" className="gd-cop-row" aria-pressed={detalle?.granja === h.granja}
+            onClick={() => setElegida(h.granja)}>
+            <span className="gd-cop-top"><strong>{h.nombre}</strong><Badge label={etiqueta.label} tone={etiqueta.tone} /></span>
+            <small>{h.titulo}</small>
+          </button></li>;
+        })}</ul>
+        {detalle && <div className="gd-cop-detail" aria-live="polite">
+          <h3>{detalle.nombre}<Badge label={COPILOTO_ETIQUETAS[detalle.etiqueta].label} tone={COPILOTO_ETIQUETAS[detalle.etiqueta].tone} /></h3>
+          <p>{detalle.por_que}</p>
+          {detalle.pedido && <div className="gd-cop-block">
+            <span>Pedido sugerido</span>
+            {detalle.pedido.validado
+              ? <><strong>{detalle.pedido.resumen}</strong>
+                <small>Comprobado con las mismas reglas que valida el agente{detalle.pedido.entrega_texto ? ` · si se pide hoy, entrega ${detalle.pedido.entrega_texto}` : ""}.</small></>
+              : <small>Ahora mismo ningún pedido cumple las reglas: {detalle.pedido.motivo}</small>}
+          </div>}
+          {alarma && <div className="gd-cop-block">
+            <span>Alarma en el reloj</span>
+            <strong>«{alarma.texto}»</strong>
+            <small>{alarma.cuando_texto}</small>
+            <div className="gd-cop-action">
+              <button type="button" className="gd-secondary" disabled={!onProgramar || estado[detalle.granja] === "enviando" || !!hecho}
+                onClick={() => void programar(detalle.granja)}>
+                <Clock3 aria-hidden="true" /> {hecho ? "Programada en el reloj" : estado[detalle.granja] === "enviando" ? "Programando…" : "Recordármelo en el reloj"}
+              </button>
+              <span role="status">{mensaje}</span>
+            </div>
+          </div>}
+        </div>}
+      </div>}
+    <p className="gd-cop-foot">{alDia === 1 ? "1 granja al día" : `${alDia} granjas al día`}. El consumo es un promedio del lote activo (Brain no da histórico)
+      y no se conoce el stock actual de los silos. La alarma solo se programa si pulsas el botón.</p>
+  </Panel>;
+}
+
+function CommandView({ model, data, work, now, open, onProgramar }: { model: Model; data: DashboardData; work: WorkItem[]; now: Date; open: (view: View) => void; onProgramar?: DashboardProps["onProgramar"] }) {
   const next = work.find(item => item.status === "Recordatorios");
   const streams = [
     { label: "Engorde", text: kg(model.porTipo.ENGORDE) },
@@ -1217,6 +1335,7 @@ function CommandView({ model, data, work, now, open }: { model: Model; data: Das
     { label: "Pedidos", text: nf.format(model.pedidos) },
   ];
   return <div className="gd-command-grid">
+    <Copiloto hallazgos={data.copiloto} onProgramar={onProgramar} />
     <Panel title="Kilos pedidos" className="gd-balance" action={<span className="gd-unit">kg</span>}>
       <div className="gd-balance-number"><Counter value={model.kilos} format="kg" /></div>
       <div className="gd-balance-change">
@@ -1401,6 +1520,7 @@ function GlassyDashboard({
   loading = false,
   error = null,
   onRefresh,
+  onProgramar,
   backgroundImage = defaultPhoto,
   backgroundCredit = backgroundImage === defaultPhoto ? { label: "Foto: Unsplash", href: "https://unsplash.com" } : undefined,
   workspaceName = "VALL COMPANYS",
@@ -1553,7 +1673,7 @@ function GlassyDashboard({
             {error && <p className="gd-notice" data-tone="coral" role="alert">No se han podido actualizar los datos: {error}. Se muestran los últimos que llegaron.</p>}
             {!error && loading && !data.actualizado && <p className="gd-notice" role="status">Cargando datos de Brain…</p>}
             <div className="gd-content" ref={content} key={view} data-view={view}>
-              {view === "command" && <CommandView model={model} data={data} work={work} now={now} open={selectView} />}
+              {view === "command" && <CommandView model={model} data={data} work={work} now={now} open={selectView} onProgramar={onProgramar} />}
               {view === "trends" && <TrendsView model={model} download={downloadReport} />}
               {view === "farms" && <FarmsView model={model} data={data} />}
               {view === "operations" && <OperationsView work={work} inspect={inspect} />}

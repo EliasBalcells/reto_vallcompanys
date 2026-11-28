@@ -102,6 +102,23 @@ Se desactiva con la variable de entorno `BRAIN_PREFETCH=0`. Los tests de `tests/
 - Brain no avisa al reloj cuando se crea. El resultado se ve en el panel (`/dashboard`, sección «Programados») y al preguntarlo por voz.
 - El planificador solo corre con `python app.py`, y los programados se guardan en `dashboard/data/programados.sqlite3` de **ese** ordenador. Si el servidor está apagado a la hora programada, el pedido se crea en cuanto vuelva a arrancar.
 
+## Copiloto de reposición («Qué hacer hoy»)
+
+Una vista nueva arriba del Centro de mando del panel (**/dashboard/glass/**) que convierte los datos de Brain en acciones, ordenadas por urgencia y con el porqué de cada una. Se recalcula sola con el resto del panel.
+
+| Etiqueta | Qué significa | Ejemplo con los datos de este reloj |
+|---|---|---|
+| **Crítico** | Consumo por animal y día ≥ 2× la mediana, o la etapa está a ≤ 10 % de su máximo | Los Olivos: 3,3× la mediana y 33.000 kg de 25.000 previstos |
+| **Bloqueada** | No se pueden crear pedidos hasta corregir un dato (regla 4: lote activo) | La Pradera: 60.250 kg consumidos y ningún lote activo |
+| **Puede avanzar** | La etapa ya alcanzó su mínimo: se puede pedir el pienso de la siguiente | Los Almendros: 9.100 kg frente a un mínimo de 9.000 |
+| **Revisar** | Dato dudoso que no impide pedir (varios lotes activos, lote muy antiguo) | El Robledal: lote 02 de 442 días y lote 03 de 163 |
+| **Al día** | Dentro de lo previsto | El Encinar |
+
+- **El pedido sugerido pasa por el `validatePedido` del agente**: solo se ofrece uno que el propio agente aceptaría (kilos entre 5.000 y 27.000, capacidad del silo, mínimos y máximos de etapa), con la fecha de entrega del corte de las 13:00. Con datos dudosos (Revisar) no se sugiere pedido.
+- **Botón «Recordármelo en el reloj»**: programa una alarma que suena en el reloj con la pantalla de alarma de siempre (no cambia el firmware). Es lo único que escribe el copiloto y solo si se pulsa: el servidor exige la confirmación, calcula él mismo el texto y la hora (nunca los toma del navegador) y no duplica una alarma que ya existe. Las de pedido se programan a las 12:30, antes del corte, y las de revisión a las 10:00, en día laborable.
+- **Límites**: el consumo es un **promedio** del lote activo (Brain no da histórico), no se conoce el stock actual de los silos, y los umbrales (2×, 10 %…) son una propuesta que conviene validar.
+- Código: [`dashboard/copiloto.py`](dashboard/copiloto.py) (motor puro, sin Brain, probado con los datos reales de las 9 granjas en [`tests/test_copiloto.py`](tests/test_copiloto.py)), rutas `/dashboard/api/copiloto` en [`dashboard/web.py`](dashboard/web.py) y [`tests/test_copiloto_web.py`](tests/test_copiloto_web.py). No toca `app.py`.
+
 ## Panel web de pedidos
 
 Con `app.py` en marcha, abre **http://127.0.0.1:5000/dashboard** (o la URL de ngrok + `/dashboard`).

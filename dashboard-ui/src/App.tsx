@@ -4,7 +4,7 @@ import GlassyDashboard, { type DashboardData } from "@/components/ui/glassy-dash
 const API = `${import.meta.env.BASE_URL.replace(/glass\/$/, "")}api/`;
 const REFRESH_MS = 30_000;
 
-const empty: DashboardData = { pedidos: [], granjas: [], recordatorios: [], actualizado: null };
+const empty: DashboardData = { pedidos: [], granjas: [], recordatorios: [], copiloto: [], actualizado: null };
 
 async function load(path: string, signal: AbortSignal) {
   const response = await fetch(API + path, { signal });
@@ -49,17 +49,37 @@ export default function App() {
       ]);
       const failures = [pedidos, granjas, recordatorios].flatMap(r => r.status === "rejected" ? [String(r.reason?.message ?? r.reason)] : []);
       setData(previous => ({
+        ...previous,
         pedidos: pedidos.status === "fulfilled" ? pedidos.value.pedidos ?? [] : previous.pedidos,
         granjas: granjas.status === "fulfilled" ? granjas.value.granjas ?? [] : previous.granjas,
         recordatorios: recordatorios.status === "fulfilled" ? recordatorios.value.recordatorios ?? [] : previous.recordatorios,
         actualizado: failures.length < 3 ? new Date() : previous.actualizado,
       }));
       setError(failures.length ? failures.join("; ") : null);
+      // El copiloto valida pedidos contra las reglas y tarda más: no hace esperar al resto del panel.
+      void load("copiloto", controller.signal)
+        .then(copiloto => setData(previous => ({ ...previous, copiloto: copiloto.hallazgos ?? [] })))
+        .catch(() => undefined);
     } finally {
       signal?.removeEventListener("abort", abort);
       setLoading(false);
     }
   }, []);
+
+  /** Programa en el reloj la alarma del copiloto. Solo se llama al pulsar el botón del panel. */
+  const programar = useCallback(async (granja: string) => {
+    try {
+      const response = await fetch(`${API}copiloto/${encodeURIComponent(granja)}/recordatorio`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirmar: true }),
+      });
+      if (!response.ok) return "error" as const;
+      const resultado = await response.json();
+      void refresh();
+      return resultado.ya_programado ? "ya" as const : "creado" as const;
+    } catch {
+      return "error" as const;
+    }
+  }, [refresh]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -68,6 +88,6 @@ export default function App() {
     return () => { controller.abort(); clearInterval(timer); };
   }, [refresh]);
 
-  return <GlassyDashboard data={data} loading={loading} error={error} onRefresh={() => void refresh()}
+  return <GlassyDashboard data={data} loading={loading} error={error} onRefresh={() => void refresh()} onProgramar={programar}
     workspaceName="VALL COMPANYS" panelFrost={12} initialTheme={dark ? "dark" : "light"} />;
 }

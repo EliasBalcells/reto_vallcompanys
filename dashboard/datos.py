@@ -11,12 +11,15 @@ import requests
 import config
 
 from common.brain_cache import cached_call
+from dashboard import copiloto
 from PedidoPienso.PedidoPiensoAgent import (
+    PedidoPiensoAgent,
     _entero,
     _etapa_actual,
     _limites_de_etapa,
     _numero,
     _texto,
+    fecha_entrega,
 )
 
 TTL_SEGUNDOS = 60.0
@@ -114,12 +117,41 @@ def resumen_granjas(brain_api):
         return list(pool.map(lambda f: _resumen_granja(brain_api, f), farms))
 
 
+def _cabeceras_brain():
+    return {
+        "X-Brain-Participant-Token": config.BRAIN_TOKEN,
+        "X-Brain-Register-Token": config.BRAIN_TOKEN,
+        "X-Device-Id": config.DEVICE_ID,
+    }
+
+
+def crear_recordatorio(texto, scheduled_at, tono="tono1"):
+    """Crea una alarma en el reloj (POST /participant_api/reminders). Devuelve el recordatorio de Brain.
+
+    Solo se llama tras una confirmación explícita de una persona en el panel.
+    """
+    respuesta = requests.post(
+        config.BRAIN_BASE_URL.rstrip("/") + "/participant_api/reminders",
+        json={
+            "device_id": config.DEVICE_ID,
+            "text": texto,
+            "scheduled_at": scheduled_at,
+            "tone": tono,
+            "metadata": {"origen": "copiloto"},
+        },
+        headers=_cabeceras_brain(),
+        timeout=config.HTTP_TIMEOUT_SECONDS,
+    )
+    respuesta.raise_for_status()
+    return respuesta.json().get("reminder") or {}
+
+
 def recordatorios_pendientes(limite=50):
     """Alarmas pendientes de este reloj, solo lectura. Brain las lista por device_id."""
     respuesta = requests.get(
         config.BRAIN_BASE_URL.rstrip("/") + "/participant_api/reminders",
         params={"device_id": config.DEVICE_ID, "include_closed": 0, "limit": int(limite)},
-        headers={"X-Brain-Participant-Token": config.BRAIN_TOKEN, "X-Device-Id": config.DEVICE_ID},
+        headers=_cabeceras_brain(),
         timeout=config.HTTP_TIMEOUT_SECONDS,
     )
     respuesta.raise_for_status()
@@ -134,3 +166,15 @@ def recordatorios_pendientes(limite=50):
         for r in respuesta.json().get("reminders") or []
         if isinstance(r, dict)
     ]
+
+
+def recomendaciones(brain_api, ahora=None):
+    """Hallazgos del copiloto con datos reales de Brain.
+
+    Cada pedido sugerido pasa por el `validatePedido` del agente de PedidoPienso,
+    así que solo se ofrecen pedidos que el propio agente aceptaría.
+    """
+    def validar(pedido):  # un agente por pedido: guarda estado interno y se llama desde varios hilos
+        return PedidoPiensoAgent({}, brain_api).validatePedido(pedido)
+
+    return copiloto.analizar(resumen_granjas(brain_api), ahora or datetime.now(), validar, fecha_entrega)
