@@ -6,6 +6,8 @@ state and whether anything is created or cancelled.
 import copy
 from datetime import datetime
 
+from common.brain_cache import cached_brain_api
+
 from . import messages, reminder_queries as queries
 from .cancel_flow import CancelFlowMixin
 from .constants import (
@@ -13,6 +15,7 @@ from .constants import (
     DEFAULT_TONE,
     EXIT_PHRASES,
     EXIT_STATES,
+    FETCH_LIMIT,
     FLOW_KEYS,
     INFO_STATES,
     MAX_LISTED,
@@ -44,7 +47,11 @@ class ReminderAgent(CancelFlowMixin, RescheduleFlowMixin):
 
     def __init__(self, payload, brain_api, logger=None):
         self.payload = payload or {}
-        self.brain_api = brain_api
+        self.brain_api = cached_brain_api(
+            brain_api,
+            reads=("list_reminders",),
+            writes=("create_reminder", "cancel_reminder"),
+        )
         self.logger = logger
 
         self.userMessageText = (self.payload.get("user_text") or "").strip()
@@ -52,6 +59,12 @@ class ReminderAgent(CancelFlowMixin, RescheduleFlowMixin):
         self.chatGPTResponse = self.prevState
         self.delete_conversation_requested = False
         self._create_authorized = False
+        self._prefetch_reminders()
+
+    def _prefetch_reminders(self):
+        """Load the active reminders while the LLM thinks (duplicate check, cancel, move)."""
+        if hasattr(self.brain_api, "prefetch"):
+            self.brain_api.prefetch("list_reminders", include_closed=False, limit=FETCH_LIMIT)
 
     # ------------------------------------------------------------------
     # Template plumbing
