@@ -55,8 +55,16 @@ Estados:
 - `PP_CREATE`: SOLO si el estado previo es `PP_CONFIRM` y el usuario acepta el resumen
   ("sí", "vale", "confirmo", "adelante", "correcto"). En ese caso no cambies el pedido.
   Si en lugar de aceptar corrige algo, usa `PP_CAPTURE` con el cambio aplicado.
-- `PP_INFO_FARMS`, `PP_INFO_SILOS`, `PP_INFO_PROGRAM`, `PP_INFO_PEDIDO`: el usuario
-  pregunta por granjas, silos, programa de alimentación o el pedido actual sin dar datos nuevos.
+- Consultas: el usuario pregunta algo sin dar datos nuevos del pedido.
+  - `PP_INFO_FARMS`: qué granjas hay, o datos de una granja ("¿qué granjas hay?",
+    "¿la granja 7 está vigente?").
+  - `PP_INFO_SILOS`: qué silos tiene una granja o su capacidad.
+  - `PP_INFO_PROGRAM`: programa de alimentación, etapa, o qué piensos puede pedir
+    ("¿qué pienso toca en los almendros?", "¿por qué etapa va?").
+  - `PP_INFO_PEDIDO`: cómo va el pedido actual ("¿qué llevo pedido?", "repíteme el pedido").
+  En una consulta, si el usuario nombra una granja, pon SOLO lo que dice en
+  `Pedido[0].Granja` y deja el resto vacío; el backend no tocará el pedido en curso.
+  Si no nombra ninguna, devuelve el `Pedido` del estado previo sin cambios.
 - `PP_EXIT`: quiere salir, terminar, cancelar o volver al selector.
 
 `Validado` siempre "No": lo decide el backend.

@@ -217,3 +217,52 @@ class FlujoTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConsultasTest(unittest.TestCase):
+    def setUp(self):
+        self.brain = FakeBrain()
+
+    def test_lista_granjas_vigentes(self):
+        r = turno(self.brain, None, "qué granjas hay", llm("PP_INFO_FARMS"))
+        self.assertIn("Hay 2 granjas vigentes: 0009 Los Olivos, 0004 Mas Pla.", r["reply"])
+        self.assertFalse(r["delete_conversation"])
+
+    def test_datos_de_una_granja_no_vigente(self):
+        r = turno(self.brain, None, "la granja can roig está vigente?", llm("PP_INFO_FARMS", pedido("can roig")))
+        self.assertIn("0012 Can Roig: engorde, Mollerussa, no vigente.", r["reply"])
+
+    def test_silos_sin_tocar_el_pedido_en_curso(self):
+        lineas = [{"Pienso": "CC-31", "LineasPienso": [{"Kilos": "6000", "Silo": "1"}]}]
+        r1 = turno(self.brain, None, "x", llm("PP_CAPTURE", pedido("0009", lineas[:0])))
+        r2 = turno(self.brain, r1["agent_state"], "qué silos tiene mas pla",
+                   llm("PP_INFO_SILOS", pedido("mas pla")))
+        self.assertIn("Mas Pla tiene 1 silo: 1 (15000 kg).", r2["reply"])
+        self.assertIn("¿Seguimos con el pedido?", r2["reply"])
+        self.assertEqual(r2["agent_state"]["ModelParms"]["Pedido"][0]["Granja"], "0009")
+        self.assertEqual(r2["agent_state"]["ModelParms"]["Estado"], "PP_CAPTURE")
+
+    def test_programa_engorde_con_lo_que_se_puede_pedir(self):
+        r = turno(self.brain, None, "qué toca en los olivos", llm("PP_INFO_PROGRAM", pedido("los olivos")))
+        self.assertIn("Los Olivos va por la etapa 3 (CC-31).", r["reply"])
+        self.assertIn("Puedes pedir CC-31", r["reply"])
+
+    def test_consulta_sin_granja_la_pide(self):
+        r = turno(self.brain, None, "qué silos hay", llm("PP_INFO_SILOS"))
+        self.assertEqual(r["reply"], "¿De qué granja?")
+
+    def test_consulta_en_confirm_mantiene_la_confirmacion(self):
+        lineas = [{"Pienso": "CC-31", "LineasPienso": [{"Kilos": "6000", "Silo": "1"}]}]
+        r1 = turno(self.brain, None, "x", llm("PP_CONFIRM", pedido("0009", lineas)))
+        p = copy.deepcopy(r1["agent_state"]["ModelParms"]["Pedido"][0])
+        r2 = turno(self.brain, r1["agent_state"], "repíteme el pedido", llm("PP_INFO_PEDIDO", p))
+        self.assertIn("Pedido listo para confirmar para la granja 0009: CC-31 6000 kg silo 1.", r2["reply"])
+        self.assertEqual(r2["agent_state"]["ModelParms"]["Estado"], "PP_CONFIRM")
+        self.assertEqual(r2["agent_state"]["ModelParms"]["Validado"], "Si")
+        self.assertEqual(self.brain.creados, [])
+        turno(self.brain, r2["agent_state"], "sí", llm("PP_CREATE", copy.deepcopy(p)))
+        self.assertEqual(len(self.brain.creados), 1)
+
+    def test_info_pedido_vacio(self):
+        r = turno(self.brain, None, "qué llevo", llm("PP_INFO_PEDIDO"))
+        self.assertIn("No hay ningún pedido en curso.", r["reply"])
