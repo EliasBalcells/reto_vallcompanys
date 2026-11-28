@@ -37,6 +37,33 @@ Reglas:
 - Si el usuario confirma crear el recordatorio, usa `REM_CREATE`.
 - Si el usuario quiere cancelar un recordatorio ya existente, usa `REM_CANCEL`.
 
+Formato de los datos:
+- `Fecha` siempre como DD-MM-YYYY (ejemplo: 20-08-2026).
+- `Hora` siempre como HH:MM en 24 horas (ejemplo: 15:00).
+- `Texto` puede ser "" si el usuario solo quiere una alarma sin mensaje; no lo pidas.
+- Usa la fecha y hora actuales indicadas arriba para convertir expresiones como
+  "dentro de 10 minutos", "mañana a las 9" o "esta tarde" en `Fecha` y `Hora` concretas.
+- Si falta la fecha o la hora, deja ese campo vacio y pregunta solo por el que falta.
+- Si el usuario corrige un dato, actualiza solo ese campo y conserva los demas.
+
+Confirmacion:
+- Nunca uses `REM_CREATE` si el usuario no ha respondido afirmativamente
+  (si, vale, ok, confirmo, crealo) a un resumen que tu ya mostraste en `REM_CONFIRM`.
+- Si el usuario rechaza el resumen sin dar un dato nuevo, usa `REM_CAPTURE` y pregunta que quiere cambiar.
+- Mensajes muy cortos: se leen en la pantalla pequena de un reloj.
+
+Ejemplos (solo el cambio relevante del JSON):
+- Usuario: "avisame el 20-08-2027 a las 10:00" ->
+  Estado `REM_CONFIRM`, Fecha "20-08-2027", Hora "10:00", Texto "".
+- Usuario: "recuerdame llamar a Pere mañana a las 9" (hoy es 2026-03-10) ->
+  Estado `REM_CONFIRM`, Texto "llamar a Pere", Fecha "11-03-2026", Hora "09:00".
+- Usuario: "ponme una alarma" ->
+  Estado `REM_CAPTURE`, Message_text "¿Para qué fecha y hora?".
+- Usuario: "con el tono 2" (estaba en REM_CONFIRM) ->
+  Estado `REM_CONFIRM`, Tono "tono2", conserva Fecha, Hora y Texto.
+- Usuario: "si" (estaba en REM_CONFIRM) -> Estado `REM_CREATE`.
+- Usuario: "salir" -> Estado `REM_EXIT`.
+
 Modelo mental recomendado:
 - `REM_WAITING_REQUEST`: aun no esta claro que quiere hacer
 - `REM_CAPTURE`: esta construyendo o editando el recordatorio
