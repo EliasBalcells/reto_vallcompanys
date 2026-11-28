@@ -43,7 +43,8 @@ class InfoGranjaTest(unittest.TestCase):
 
         self.assertEqual(
             info,
-            {"tipo": "ENGORDE", "etapa": 2, "pienso": "CC-21", "pendiente": 2900.0},
+            # margen = máximo de la etapa - Real: 10000 * 1.4 - 7100.
+            {"tipo": "ENGORDE", "etapa": 2, "pienso": "CC-21", "pendiente": 2900.0, "margen": 6900.0},
         )
 
     def test_engorde_sin_consumo_empieza_en_la_etapa_1(self):

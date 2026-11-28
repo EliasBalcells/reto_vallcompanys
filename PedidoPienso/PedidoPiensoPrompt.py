@@ -35,7 +35,8 @@ Cada elemento de `Pedido` tiene exactamente esta estructura:
 Cómo rellenar el pedido:
 - Parte SIEMPRE del estado previo y conserva todo lo que ya hay. Solo cambia lo que el
   usuario añade o corrige en este mensaje.
-- `Pedido` contiene un solo pedido. Varios piensos van en `Lineas`; un mismo pienso
+- `Pedido` contiene un solo pedido, salvo que el estado previo ya traiga varios pedidos (uno grande
+  partido en entregas): en ese caso devuélvelos todos, tal cual, sin cambiarlos. Varios piensos van en `Lineas`; un mismo pienso
   repartido en varios silos va en varias `LineasPienso` del mismo pienso.
 - Granja, Pienso, Silo y LoteGranja: si el estado previo ya tiene un código, déjalo
   tal cual. Si el usuario dice algo nuevo, copia lo que dice tal cual ("los olivos",

@@ -755,6 +755,18 @@ class PedidoPiensoAgent:
                 self.set_message("¿Quieres hacer un pedido de pienso? Dime la granja.")
             return
 
+        # Confirmar un pedido partido: el LLM puede devolver solo la primera entrega
+        # (el prompt le pide un solo pedido). Quien confirma no cambia nada: se
+        # recupera la lista completa del estado previo.
+        lista_previa = [p for p in (prev_parms.get("Pedido") or []) if isinstance(p, dict)]
+        if (
+            estado == "PP_CREATE"
+            and prev_estado == "PP_CONFIRM"
+            and len(lista_previa) > 1
+            and len(parms["Pedido"]) != len(lista_previa)
+        ):
+            parms["Pedido"] = copy.deepcopy(lista_previa)
+
         # Regla 1: una sola granja por pedido.
         pedidos = [p for p in parms["Pedido"] if isinstance(p, dict)]
         granjas = {_texto(p.get("Granja")) for p in pedidos if _texto(p.get("Granja"))}
@@ -778,9 +790,13 @@ class PedidoPiensoAgent:
 
         # Granja vigente y lote (reglas 3 y 4) antes de mirar piensos y silos.
         cabecera = self.validatePedido(dict(pedido, Lineas=[]))
-        if not cabecera["ok"] and cabecera.get("campo") in ("Granja", "LoteGranja"):
-            return self._capturar(cabecera["motivo"], cabecera.get("voz"))
         granja_previa = _texto((prev_pedido or {}).get("Granja")) if isinstance(prev_pedido, dict) else ""
+        if not cabecera["ok"] and cabecera.get("campo") in ("Granja", "LoteGranja"):
+            # La granja ya es válida si lo que falla es el lote (varios o ninguno
+            # activo): su mensaje informativo sale antes de preguntarlo.
+            if cabecera.get("campo") == "LoteGranja" and pedido["Granja"] != granja_previa:
+                self._info_granja = self._mensaje_info_granja(pedido["Granja"])
+            return self._capturar(cabecera["motivo"], cabecera.get("voz"))
         if pedido["Granja"] != granja_previa:
             self._info_granja = self._mensaje_info_granja(pedido["Granja"])
 
@@ -1044,14 +1060,16 @@ class PedidoPiensoAgent:
             partes.append(f"{linea['Pienso']}: {', '.join(repartos)}")
         fecha = pedido["FechaPedido"]
         fecha_txt = f"{fecha[6:8]}/{fecha[4:6]}/{fecha[0:4]}" if len(fecha) == 8 else fecha
+        nombre = getattr(self, "_nombres_granja", {}).get(pedido["Granja"])
         texto = (
-            f"Granja {pedido['Granja']}, lote {pedido['LoteGranja']}, entrega {fecha_txt}. "
+            f"Granja {pedido['Granja']}{' ' + nombre if nombre else ''}, lote {pedido['LoteGranja']}, entrega {fecha_txt}. "
             + ". ".join(partes)
             + f". Total {_fmt_kg(total)} kg."
             + (f" Obs: {pedido['Observaciones']}." if pedido["Observaciones"] else "")
             + " ¿Lo confirmo?"
         )
-        voz = f"Pedido de {_fmt_kg(total)} kilos para la granja {pedido['Granja']}. ¿Lo confirmo?"
+        destino = nombre or f"la granja {pedido['Granja']}"
+        voz = f"Pedido de {_fmt_kg(total)} kilos para {destino}. ¿Lo confirmo?"
         return texto, voz
 
     @staticmethod
@@ -1094,9 +1112,47 @@ class PedidoPiensoAgent:
         else:
             bloques = " ".join(f"{i}) {t} ({_fmt_kg(kg)} kg)." for i, (t, kg) in enumerate(compactos, 1))
             texto = f"{cabecera}Lo parto en {n} pedidos: {bloques}"
-        texto += f" Total {_fmt_kg(total)} kg. ¿Lo confirmo?"
-        voz = f"Lo parto en {n} pedidos, {_fmt_kg(total)} kilos en total. ¿Lo confirmo?"
+        aviso, aviso_voz = self._aviso_silos_compartidos(pedidos)
+        texto += f" Total {_fmt_kg(total)} kg.{aviso} ¿Lo confirmo?"
+        voz = f"Lo parto en {n} pedidos, {_fmt_kg(total)} kilos en total.{aviso_voz} ¿Lo confirmo?"
         return texto, voz
+
+    def _aviso_silos_compartidos(self, pedidos):
+        """Avisa si las entregas de un mismo día mandan a un silo más de lo que admite.
+
+        Brain no da el stock del silo, así que no se rechaza: se dice en voz alta
+        para que el usuario decida (más silos, o entregas otro día)."""
+        if len({p.get("FechaPedido") for p in pedidos}) != 1:
+            return "", ""
+        try:
+            silos, error = self._consultar_lista("get_farm_silos", "silos", pedidos[0]["Granja"])
+        except Exception:
+            return "", ""
+        if error:
+            return "", ""
+        capacidad = {}
+        for silo in silos or []:
+            numero = _entero(silo.get("Silo"))
+            if numero is not None and _numero(silo.get("Capacidad")):
+                capacidad[str(numero)] = _numero(silo.get("Capacidad"))
+        por_silo = {}
+        for pedido in pedidos:
+            for linea in pedido["Lineas"]:
+                for reparto in linea["LineasPienso"]:
+                    clave = str(reparto["Silo"])
+                    por_silo[clave] = por_silo.get(clave, 0.0) + (_parse_kilos(reparto["Kilos"]) or 0.0)
+        pasados = [
+            (silo, suma) for silo, suma in sorted(por_silo.items())
+            if silo in capacidad and _mayor(suma, capacidad[silo])
+        ]
+        if not pasados:
+            return "", ""
+        partes = ", ".join(
+            f"el silo {silo} recibiría {_fmt_kg(suma)} kg y admite {_fmt_kg(capacidad[silo])}"
+            for silo, suma in pasados
+        )
+        return f" Ojo: {partes} el mismo día.", " Ojo: un silo recibe varias entregas el mismo día."
+
 
     # ------------------------------------------------------------------
     # processResponse: efectos reales (Persona 1)
@@ -1339,7 +1395,7 @@ class PedidoPiensoAgent:
             return []
         return lineas
 
-    def _validar_un_pedido(self, pedido):
+    def _validar_un_pedido(self, pedido, programa_ya_validado=False):
         # La cabecera ya no trae varias granjas: _rechazo_si_mezcla_granjas
         # se ha ejecutado antes. Si aun así quedara un separador suelto,
         # nos quedamos con el único código.
@@ -1435,22 +1491,23 @@ class PedidoPiensoAgent:
         if error:
             return error
 
-        filas = self._filas_de_la_granja(programa.get("rows") or [], granja_oficial)
-        if not filas:
-            return _rechazo(
-                "programa_invalido",
-                "No hay programa de alimentación para esta granja. Indica otra granja.",
-                "Esta granja no tiene programa.",
-                "Granja",
-            )
+        etapa_actual = None
+        if not programa_ya_validado:
+            filas = self._filas_de_la_granja(programa.get("rows") or [], granja_oficial)
+            if not filas:
+                return _rechazo(
+                    "programa_invalido",
+                    "No hay programa de alimentación para esta granja. Indica otra granja.",
+                    "Esta granja no tiene programa.",
+                    "Granja",
+                )
 
-        if tipo == "MADRES":
-            error = self._validar_programa_madres(grupos, filas)
-            etapa_actual = None
-        else:
-            error, etapa_actual = self._validar_programa_engorde(grupos, filas)
-        if error:
-            return error
+            if tipo == "MADRES":
+                error = self._validar_programa_madres(grupos, filas)
+            else:
+                error, etapa_actual = self._validar_programa_engorde(grupos, filas)
+            if error:
+                return error
 
         error = self._validar_total_kilos(grupos)
         if error:
@@ -2061,27 +2118,25 @@ class PedidoPiensoAgent:
             proyectado = limites["real"] + kilos
             if not _mayor(proyectado, limites["maximo"]):
                 continue
+            quedan = limites["maximo"] - limites["real"]
+            texto_quedan = f" Quedan {_fmt_kg(quedan)} kg." if quedan > _TOLERANCIA_KG else ""
+            # Con menos de un pedido de margen no hay unos kilos que corregir.
+            corregir = not _menor(quedan, KILOS_MINIMO_PEDIDO)
             if etapa == ultima or siguiente is None or etapa != actual:
                 return (
                     _rechazo(
                         "etapa_maximo",
-                        f"Superas el máximo de la etapa {etapa}. Corrige los kilos.",
+                        f"Superas el máximo de la etapa {etapa}.{texto_quedan}" + (" Corrige los kilos." if corregir else ""),
                         "Demasiados kilos para esta etapa.",
                         "Kilos",
                     ),
                     actual,
                 )
-            quedan = limites["maximo"] - limites["real"]
-            texto_quedan = ""
-            if quedan > _TOLERANCIA_KG:
-                texto_quedan = f" Quedan {_fmt_kg(quedan)} kg."
+            alternativa = f" Indica un pienso de la etapa {siguiente}" + (" o corrige los kilos." if corregir else ".")
             return (
                 _rechazo(
                     "etapa_maximo",
-                    (
-                        f"Superas el máximo de la etapa {etapa}.{texto_quedan} "
-                        f"Indica un pienso de la etapa {siguiente} o corrige los kilos."
-                    ),
+                    f"Superas el máximo de la etapa {etapa}.{texto_quedan}{alternativa}",
                     "Demasiados kilos para esta etapa.",
                     "Kilos",
                 ),
@@ -2175,10 +2230,11 @@ class PedidoPiensoAgent:
                 "Esta granja no tiene programa.",
                 "Granja",
             )
+        etapa_total = None
         if tipo == "MADRES":
             error = self._validar_programa_madres(grupos, filas)
         else:
-            error, _etapa = self._validar_programa_engorde(grupos, filas)
+            error, etapa_total = self._validar_programa_engorde(grupos, filas)
         if error:
             return error
         error = self._validar_fecha_entrega(pedido.get("FechaPedido"))
@@ -2197,11 +2253,13 @@ class PedidoPiensoAgent:
                 "Lineas": lineas,
                 "Observaciones": _texto(pedido.get("Observaciones")),
             }
-            resultado = self._validar_un_pedido(sub)
+            # La etapa (mínimo, máximo, secundarios) ya se ha mirado sobre el total:
+            # volver a mirarla en cada entrega rechazaría pedidos válidos de dos piensos.
+            resultado = self._validar_un_pedido(sub, programa_ya_validado=True)
             if not resultado["ok"] or isinstance(resultado.get("pedido"), list):
                 return resultado if not resultado["ok"] else self._rechazo_no_divisible(grupos)
             aceptados.append(resultado["pedido"])
-            contextos.append(resultado["contexto"])
+            contextos.append(dict(resultado["contexto"], etapa_actual=etapa_total))
         return _aceptar(aceptados, contextos)
 
     def _numero_de_pedidos(self, grupos):
@@ -2233,18 +2291,35 @@ class PedidoPiensoAgent:
             return None
         return numero
 
+    @staticmethod
+    def _repartir_kilos(kilos, numero, desfase):
+        """Kilos de una línea entre ``numero`` entregas, en kilos enteros si se puede.
+
+        El resto (27001 kg en 2 entregas) se reparte de uno en uno, empezando
+        donde acabó la línea anterior, para que las entregas queden parejas.
+        Devuelve las cantidades y el desfase con el que sigue la línea siguiente."""
+        if float(kilos).is_integer():
+            base, resto = divmod(int(round(kilos)), numero)
+            cantidades = [base] * numero
+            for paso in range(resto):
+                cantidades[(desfase + paso) % numero] += 1
+            return cantidades, (desfase + resto) % numero
+        cuota = round(kilos / numero, 4)
+        cantidades = [cuota] * (numero - 1)
+        cantidades.append(round(kilos - cuota * (numero - 1), 4))
+        return cantidades, desfase
+
     def _partir_en_lineas(self, grupos):
-        """Reparte cada línea a partes iguales. None si alguna entrega no sería válida."""
+        """Reparte cada línea a partes (casi) iguales. None si alguna entrega no sería válida."""
         numero = self._numero_de_pedidos(grupos)
         if not numero or numero < 2:
             return None
         pedidos = [[] for _ in range(numero)]
+        desfase = 0
         for grupo in grupos:
             trozos = [[] for _ in range(numero)]
             for linea in grupo["lineas"]:
-                cuota = round(linea["kilos"] / numero, 4)
-                cantidades = [cuota] * (numero - 1)
-                cantidades.append(round(linea["kilos"] - cuota * (numero - 1), 4))
+                cantidades, desfase = self._repartir_kilos(linea["kilos"], numero, desfase)
                 for indice, cantidad in enumerate(cantidades):
                     if cantidad <= _TOLERANCIA_KG:
                         continue
@@ -2357,8 +2432,19 @@ class PedidoPiensoAgent:
         if etapa is None:
             return None
         pienso_txt = f" ({pienso})" if pienso else ""
-        pendiente_txt = f" Quedan {_fmt_kg(pendiente)} kg previstos." if pendiente is not None else ""
-        voz_pendiente = f", quedan {_fmt_kg(pendiente)} kilos" if pendiente is not None else ""
+        margen = info.get("margen")
+        if pendiente is None:
+            pendiente_txt = voz_pendiente = ""
+        elif pendiente <= _TOLERANCIA_KG:
+            # Ya ha pasado lo previsto: decir «0 kg» sería engañoso.
+            pendiente_txt = " Ya ha pasado lo previsto."
+            voz_pendiente = ", ya ha pasado lo previsto"
+        else:
+            pendiente_txt = f" Quedan {_fmt_kg(pendiente)} kg previstos."
+            voz_pendiente = f", quedan {_fmt_kg(pendiente)} kilos"
+            # Lo previsto es menos que un pedido, pero el máximo de la etapa deja más.
+            if pendiente < KILOS_MINIMO_PEDIDO and margen is not None and margen > pendiente + _TOLERANCIA_KG:
+                pendiente_txt += f" Admite hasta {_fmt_kg(margen)} kg."
         return (
             f"{nombre} va por la etapa {etapa}{pienso_txt}.{pendiente_txt}",
             f"{nombre}: etapa {etapa}{voz_pendiente}.",
@@ -2671,12 +2757,14 @@ class PedidoPiensoAgent:
         Reutiliza la caché de ``_consultar_programa`` y ``_consultar_lista``.
 
         ENGORDE: {"tipo": "ENGORDE", "etapa": int, "pienso": str|None,
-                  "pendiente": float|None}
+                  "pendiente": float|None, "margen": float|None}
             etapa: la misma que validatePedido (la más alta con Real > 0; si
             todas están a 0, la 1).
             pienso: el de esa etapa que el catálogo marca Principal y cuya
             Etapa del catálogo es esa etapa, si además sale en el programa.
             None si el catálogo no tiene un principal para la etapa.
+            margen: max(0, máximo de la etapa - Real): lo que admite la etapa
+            aunque lo previsto ya sea poco.
             pendiente: max(0, Prevista - Real) de la fila de referencia de la
             etapa (la de mayor Real), la misma que usa validatePedido para
             limitar los kilos. None si esa fila no se puede leer.
@@ -2746,13 +2834,16 @@ class PedidoPiensoAgent:
         pienso = self._pienso_principal_etapa(filas_actual, actual, piensos or [])
         limites = _limites_de_etapa(filas_actual)
         pendiente = None
+        margen = None
         if limites is not None:
             pendiente = max(0.0, limites["prevista"] - limites["real"])
+            margen = max(0.0, limites["maximo"] - limites["real"])
         return {
             "tipo": "ENGORDE",
             "etapa": actual,
             "pienso": pienso,
             "pendiente": pendiente,
+            "margen": margen,
         }
 
     def _pienso_principal_etapa(self, filas, etapa, piensos):
@@ -2821,6 +2912,9 @@ class PedidoPiensoAgent:
                     texto, voz = self._info_silos(granja)
                 else:
                     texto, voz = self._info_programa(granja)
+                    if granja in getattr(self, "_no_vigentes", ()):
+                        texto += " Ojo: la granja no está vigente."
+                        voz += " No está vigente."
         except Exception as exc:
             self.log("consulta %s fallida: %s", estado, exc)
             texto = voz = "No he podido consultarlo ahora. Prueba otra vez."
@@ -2998,6 +3092,7 @@ class PedidoPiensoAgent:
             return None, ("¿De qué granja?" if obligatoria else None)
         farms = self.brain_api["get_farms"](vigente_only=False).get("farms") or []
         self._nombres_granja = {_texto(f.get("Granja")): _texto(f.get("Nombre")) for f in farms}
+        self._no_vigentes = {_texto(f.get("Granja")) for f in farms if f.get("Vigente") is not True}
         res = match_granja(texto, farms)
         if res["status"] == "ok":
             return res["value"], None
