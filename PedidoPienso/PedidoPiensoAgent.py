@@ -1,7 +1,7 @@
 import copy
 import math
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 try:
     from zoneinfo import ZoneInfo
@@ -17,14 +17,178 @@ EXIT_RE = re.compile(
 )
 
 
-def _hoy_yyyymmdd():
-    if ZoneInfo is not None:
-        return datetime.now(ZoneInfo("Europe/Madrid")).strftime("%Y%m%d")
-    return datetime.now().strftime("%Y%m%d")
+_MESES = {
+    "enero": 1,
+    "febrero": 2,
+    "marzo": 3,
+    "abril": 4,
+    "mayo": 5,
+    "junio": 6,
+    "julio": 7,
+    "agosto": 8,
+    "septiembre": 9,
+    "setiembre": 9,
+    "octubre": 10,
+    "noviembre": 11,
+    "diciembre": 12,
+}
 
 
-# Límites inclusivos de la regla 8. La división de un pedido mayor es opcional
-# y aquí no se hace: por encima de 27000 kg el pedido se rechaza.
+def _momento_madrid(ahora):
+    """Hora de España. Un datetime ingenuo se interpreta como Madrid."""
+    zona = ZoneInfo("Europe/Madrid") if ZoneInfo is not None else None
+    if ahora is None:
+        if zona is None:
+            return datetime.now()
+        return datetime.now(zona)
+    if not isinstance(ahora, datetime):
+        raise TypeError("ahora tiene que ser datetime o None")
+    if ahora.tzinfo is None:
+        if zona is None:
+            return ahora
+        return ahora.replace(tzinfo=zona)
+    if zona is None:
+        return ahora.replace(tzinfo=None)
+    return ahora.astimezone(zona)
+
+
+def _antes_del_corte(momento):
+    """True antes de las 13:00. Las 13:00 en punto ya es a partir del corte."""
+    return (momento.hour, momento.minute, momento.second, momento.microsecond) < (13, 0, 0, 0)
+
+
+def _siguiente_laborable(fecha):
+    """Sábado o domingo pasan al lunes. Un laborable se queda igual."""
+    while fecha.weekday() >= 5:
+        fecha += timedelta(days=1)
+    return fecha
+
+
+def _entrega_automatica(momento):
+    """Día de entrega cuando el usuario no indica fecha.
+
+    Antes de las 13:00, el día siguiente; a partir de las 13:00, el otro.
+    Si cae en fin de semana, el lunes. El viernes es la excepción: lunes
+    antes del corte y martes a partir del corte.
+    """
+    hoy = momento.date()
+    if hoy.weekday() == 4:
+        return hoy + timedelta(days=3 if _antes_del_corte(momento) else 4)
+    salto = 1 if _antes_del_corte(momento) else 2
+    return _siguiente_laborable(hoy + timedelta(days=salto))
+
+
+def _ajustar_finde_usuario(fecha, momento):
+    """Una fecha pedida en sábado o domingo se mueve según la hora del pedido."""
+    if fecha.weekday() < 5:
+        return fecha
+    dias_hasta_lunes = 2 if fecha.weekday() == 5 else 1
+    lunes = fecha + timedelta(days=dias_hasta_lunes)
+    if _antes_del_corte(momento):
+        return lunes
+    return lunes + timedelta(days=1)
+
+
+def _fecha_de_partes(anio, mes, dia):
+    try:
+        return datetime(int(anio), int(mes), int(dia)).date()
+    except (TypeError, ValueError):
+        return None
+
+
+def _dia_del_mes(dia, momento):
+    """Día N del mes en curso, o la siguiente vez que ese día existe."""
+    if not 1 <= dia <= 31:
+        return None
+    hoy = momento.date()
+    anio, mes = hoy.year, hoy.month
+    for _ in range(48):
+        candidata = _fecha_de_partes(anio, mes, dia)
+        if candidata is not None and candidata >= hoy:
+            return candidata
+        mes += 1
+        if mes > 12:
+            mes = 1
+            anio += 1
+    return None
+
+
+def _buscar_fecha(texto, momento):
+    """Primera fecha reconocible del texto, ya ajustada si cae en fin de semana."""
+    encontrados = []
+
+    def anotar(inicio, fin, fecha):
+        if fecha is None:
+            return
+        encontrados.append((inicio, inicio - fin, _ajustar_finde_usuario(fecha, momento)))
+
+    for match in re.finditer(r"\b(\d{4})-(\d{2})-(\d{2})\b", texto):
+        anotar(match.start(), match.end(), _fecha_de_partes(match.group(1), match.group(2), match.group(3)))
+    for match in re.finditer(r"\b(\d{8})\b", texto):
+        bruto = match.group(1)
+        anotar(match.start(), match.end(), _fecha_de_partes(bruto[:4], bruto[4:6], bruto[6:8]))
+    for match in re.finditer(r"\b(\d{1,2})-(\d{1,2})-(\d{4})\b", texto):
+        anotar(match.start(), match.end(), _fecha_de_partes(match.group(3), match.group(2), match.group(1)))
+    for match in re.finditer(r"\b(\d{1,2}) (\d{1,2}) (\d{4})\b", texto):
+        anotar(match.start(), match.end(), _fecha_de_partes(match.group(3), match.group(2), match.group(1)))
+    meses = "|".join(_MESES)
+    for match in re.finditer(rf"\b(\d{{1,2}}) de ({meses})(?: de (\d{{4}}))?\b", texto):
+        mes = _MESES[match.group(2)]
+        anio = int(match.group(3)) if match.group(3) else momento.year
+        fecha = _fecha_de_partes(anio, mes, match.group(1))
+        if fecha is not None and match.group(3) is None and fecha < momento.date():
+            fecha = _fecha_de_partes(anio + 1, mes, match.group(1))
+        anotar(match.start(), match.end(), fecha)
+    for match in re.finditer(r"\bdia (\d{1,2})\b", texto):
+        anotar(match.start(), match.end(), _dia_del_mes(int(match.group(1)), momento))
+    for match in re.finditer(r"\bpasado manana\b", texto):
+        anotar(match.start(), match.end(), momento.date() + timedelta(days=2))
+    for match in re.finditer(r"\bmanana\b", texto):
+        if texto[max(0, match.start() - 7):match.start()] == "pasado ":
+            continue
+        anotar(match.start(), match.end(), momento.date() + timedelta(days=1))
+    for match in re.finditer(r"\bhoy\b", texto):
+        anotar(match.start(), match.end(), momento.date())
+    if not encontrados:
+        return None
+    encontrados.sort()
+    return encontrados[0][2]
+
+
+def fecha_entrega(texto_usuario, ahora=None):
+    """Fecha de entrega YYYYMMDD según las reglas del reto, o None.
+
+    ``texto_usuario`` vacío calcula la entrega automática con la hora de
+    España y el corte de las 13:00. Si el texto trae una fecha (YYYYMMDD,
+    DD/MM/AAAA, «día 25», «mañana»…), se respeta si es laborable; sábado y
+    domingo pasan al lunes antes de las 13:00 y al martes a partir de esa
+    hora. ``ahora`` es un datetime inyectable; si es ingenuo, es hora de Madrid.
+    None si el texto no contiene una fecha reconocible.
+    """
+    try:
+        momento = _momento_madrid(ahora)
+        texto = normalize(texto_usuario)
+        if not texto:
+            return _entrega_automatica(momento).strftime("%Y%m%d")
+        fecha = _buscar_fecha(texto, momento)
+        if fecha is None:
+            return None
+        return fecha.strftime("%Y%m%d")
+    except Exception:
+        return None
+
+
+def _es_fecha_laborable(texto):
+    """True si es YYYYMMDD de un lunes a viernes que existe en el calendario."""
+    bruto = _texto(texto)
+    if not re.fullmatch(r"\d{8}", bruto):
+        return False
+    fecha = _fecha_de_partes(bruto[:4], bruto[4:6], bruto[6:8])
+    return fecha is not None and fecha.weekday() < 5
+
+
+# Límites inclusivos de la regla 8. Por encima de 27000 kg el pedido se parte
+# en varias entregas y cada una vuelve a pasar por estas reglas.
 KILOS_MINIMO_PEDIDO = 5000
 KILOS_MAXIMO_PEDIDO = 27000
 
@@ -74,6 +238,14 @@ def _menor(valor, limite):
 
 def _mayor(valor, limite):
     return valor > limite + _TOLERANCIA_KG
+
+
+def _suma_grupos(grupos):
+    total = 0.0
+    for grupo in grupos:
+        for linea in grupo["lineas"]:
+            total += linea["kilos"]
+    return total
 
 
 def _fmt_kg(valor):
@@ -212,6 +384,26 @@ def _limites_fila(fila):
     }
 
 
+def _fila_de_referencia(filas):
+    """Fila de la etapa de la que salen Prevista, Real y los desvíos.
+
+    Es la de mayor Real; si empatan, la primera. ``_limites_de_etapa`` y el
+    pendiente del mensaje informativo leen esta misma fila.
+    """
+    elegida = None
+    real_elegido = None
+    for fila in filas:
+        if not isinstance(fila, dict):
+            continue
+        limites = _limites_fila(fila)
+        if limites is None:
+            continue
+        if real_elegido is None or limites["real"] > real_elegido:
+            elegida = fila
+            real_elegido = limites["real"]
+    return elegida
+
+
 def _limites_de_etapa(filas):
     """Límites de una etapa que puede traer varias filas.
 
@@ -219,16 +411,14 @@ def _limites_de_etapa(filas):
     la etapa). Prevista y los desvíos salen de la fila que aporta ese Real.
     Los kilos de todos los piensos de la etapa se suman aparte, al pedido.
     """
-    elegido = None
-    for fila in filas:
-        if not isinstance(fila, dict):
-            continue
-        limites = _limites_fila(fila)
-        if limites is None:
-            continue
-        if elegido is None or limites["real"] > elegido["real"]:
-            elegido = limites
-    return elegido
+    fila = _fila_de_referencia(filas)
+    if fila is None:
+        return None
+    return _limites_fila(fila)
+
+
+# Marca de «no está en la caché del turno». None sería un valor válido.
+_SIN_CACHE = object()
 
 
 def _etapa_actual(por_etapa):
@@ -301,6 +491,9 @@ class PedidoPiensoAgent:
         self.prevState = self.load_previous_state()
         self.chatGPTResponse = self.prevState
         self.delete_conversation_requested = False
+        # Programa, catálogo y listas ya pedidos en este turno. Un agente atiende
+        # un solo turno, así que la caché no se arrastra a la petición siguiente.
+        self._consultas_turno = {}
 
     def run(self):
         raise NotImplementedError("app.py debe orquestar el flujo del agente.")
@@ -413,6 +606,10 @@ class PedidoPiensoAgent:
             parms["Pedido"] = copy.deepcopy(prev_parms.get("Pedido") or [])
             return self._capturar("Un pedido solo puede ser de una granja. ¿Para cuál lo hacemos?")
 
+        # Un pedido grande ya partido llega como lista. No nos quedamos solo con el primero.
+        if len(pedidos) > 1:
+            return self._flujo_varios(pedidos, estado, prev_estado, prev_parms, prev_pedido)
+
         pedido = self._normalizar_pedido(pedidos[0] if pedidos else self.build_default_pedido())
         parms["Pedido"] = [pedido]
 
@@ -447,25 +644,65 @@ class PedidoPiensoAgent:
         if falta:
             return self._capturar(None if self.chatGPTResponse["Message_text"] else falta)
 
-        # Pedido completo y válido: guardamos la versión normalizada.
-        pedido = resultado["pedido"]
-        parms["Pedido"] = [pedido]
+        # Pedido completo y válido. Si pasaba de 27000 kg, resultado["pedido"] es la lista.
+        self._cerrar_validado(resultado, estado, prev_estado, prev_parms)
+
+    def _flujo_varios(self, pedidos, estado, prev_estado, prev_parms, prev_pedido):
+        """Varios pedidos de la misma granja: el caso del pedido ya partido."""
+        normalizados = []
+        for bruto in pedidos:
+            pedido = self._normalizar_pedido(bruto)
+            aclaracion = self._resolver_granja(pedido)
+            if aclaracion:
+                return self._capturar(aclaracion)
+            if not pedido["Granja"]:
+                return self._capturar("¿Para qué granja es el pedido?")
+            aclaracion = self._resolver_lineas(pedido)
+            if aclaracion:
+                return self._capturar(aclaracion)
+            falta = self._siguiente_dato(pedido)
+            if falta:
+                self.chatGPTResponse["ModelParms"]["Pedido"] = [pedido]
+                return self._capturar(falta)
+            normalizados.append(pedido)
+        granja = normalizados[0]["Granja"]
+        granja_previa = _texto((prev_pedido or {}).get("Granja")) if isinstance(prev_pedido, dict) else ""
+        if granja != granja_previa:
+            self._info_granja = self._mensaje_info_granja(granja)
+        resultado = self.validatePedido(normalizados)
+        if not resultado["ok"]:
+            self.chatGPTResponse["ModelParms"]["Pedido"] = normalizados
+            return self._capturar(*self._motivo_con_sugerencia(resultado, normalizados[0]))
+        self._cerrar_validado(resultado, estado, prev_estado, prev_parms)
+
+    def _cerrar_validado(self, resultado, estado, prev_estado, prev_parms):
+        """Guarda el pedido (o la lista partida), resume y solo crea si no cambió."""
+        parms = self.chatGPTResponse["ModelParms"]
+        pedidos_ok = resultado["pedido"]
+        if not isinstance(pedidos_ok, list):
+            pedidos_ok = [pedidos_ok]
+        parms["Pedido"] = pedidos_ok
         parms["Validado"] = "Si"
+        prev_lista = [p for p in (prev_parms.get("Pedido") or []) if isinstance(p, dict)]
         confirmado = (
             estado == "PP_CREATE"
             and prev_estado == "PP_CONFIRM"
             and _texto(prev_parms.get("Validado")) == "Si"
-            and prev_pedido is not None
-            and self._clave_pedido(prev_pedido) == self._clave_pedido(pedido)
+            and bool(prev_lista)
+            and self._clave_lista(prev_lista) == self._clave_lista(pedidos_ok)
         )
         if confirmado:
             parms["Estado"] = "PP_CREATE"
             return
-
-        # Regla 9: siempre resumen + confirmación antes de crear.
         parms["Estado"] = "PP_CONFIRM"
-        texto, voz = self._resumen(pedido)
+        if len(pedidos_ok) == 1:
+            texto, voz = self._resumen(pedidos_ok[0])
+        else:
+            texto, voz = self._resumen_pedidos(pedidos_ok)
         self.set_message(texto, voz)
+
+    def _clave_lista(self, pedidos):
+        return tuple(self._clave_pedido(pedido) for pedido in pedidos)
 
     def _capturar(self, mensaje, voz=None):
         parms = self.chatGPTResponse["ModelParms"]
@@ -601,10 +838,18 @@ class PedidoPiensoAgent:
                 if not reparto["Silo"]:
                     return f"¿En qué silo van los {_fmt_kg(kilos)} kg de {linea['Pienso']}?"
         if not pedido["FechaPedido"]:
-            pedido["FechaPedido"] = _hoy_yyyymmdd()
-        if not re.fullmatch(r"\d{8}", pedido["FechaPedido"]):
+            # Vacía: la fecha del mensaje, o la entrega automática si no dijo ninguna.
+            pedido["FechaPedido"] = fecha_entrega(self.userMessageText) or fecha_entrega(None) or ""
+            if not pedido["FechaPedido"]:
+                return "No he podido calcular la fecha de entrega. ¿Qué día la quieres?"
+            return None
+        if _es_fecha_laborable(pedido["FechaPedido"]):
+            return None
+        interpretada = fecha_entrega(pedido["FechaPedido"])
+        if not interpretada:
             pedido["FechaPedido"] = ""
             return "No entiendo la fecha de entrega. ¿Qué día la quieres?"
+        pedido["FechaPedido"] = interpretada
         return None
 
     def _resumen(self, pedido):
@@ -629,6 +874,29 @@ class PedidoPiensoAgent:
         voz = f"Pedido de {_fmt_kg(total)} kilos para la granja {pedido['Granja']}. ¿Lo confirmo?"
         return texto, voz
 
+    def _resumen_pedidos(self, pedidos):
+        """Resumen corto de las entregas en que se parte un pedido grande."""
+        bloques = []
+        total = 0.0
+        for indice, pedido in enumerate(pedidos, 1):
+            kilos = 0.0
+            partes = []
+            for linea in pedido["Lineas"]:
+                for reparto in linea["LineasPienso"]:
+                    kg = _parse_kilos(reparto["Kilos"]) or 0
+                    kilos += kg
+                    partes.append(f"{linea['Pienso']} {_fmt_kg(kg)} kg silo {reparto['Silo']}")
+            total += kilos
+            bloques.append(f"{indice}) {_fmt_kg(kilos)} kg ({', '.join(partes)})")
+        granja = pedidos[0]["Granja"]
+        texto = (
+            f"Lo parto en {len(pedidos)} pedidos para la granja {granja}. "
+            + " ".join(bloques)
+            + f" Total {_fmt_kg(total)} kg. ¿Lo confirmo?"
+        )
+        voz = f"Lo parto en {len(pedidos)} pedidos, {_fmt_kg(total)} kilos. ¿Lo confirmo?"
+        return texto, voz
+
     # ------------------------------------------------------------------
     # processResponse: efectos reales (Persona 1)
     # ------------------------------------------------------------------
@@ -650,42 +918,64 @@ class PedidoPiensoAgent:
         if estado != "PP_CREATE":
             return  # captura, confirmación o error: nunca se crea nada
 
-        pedido = parms["Pedido"][0] if parms.get("Pedido") else None
-        if parms.get("Validado") != "Si" or not pedido:
+        pedidos = [p for p in (parms.get("Pedido") or []) if isinstance(p, dict)]
+        if parms.get("Validado") != "Si" or not pedidos:
             parms["Estado"] = "PP_CAPTURE"
             self.set_message("El pedido no está validado todavía.")
             return
 
-        # Revalidación justo antes de crear.
-        resultado = self.validatePedido(pedido)
-        if not resultado["ok"]:
-            parms["Estado"] = "PP_CAPTURE"
-            parms["Validado"] = "No"
-            self.set_message(*self._motivo_con_sugerencia(resultado, pedido))
-            return
+        # Revalidación justo antes de crear. Un pedido grande puede volver partido.
+        trozos = []
+        for pedido in pedidos:
+            resultado = self.validatePedido(pedido)
+            if not resultado["ok"]:
+                parms["Estado"] = "PP_CAPTURE"
+                parms["Validado"] = "No"
+                self.set_message(*self._motivo_con_sugerencia(resultado, pedido))
+                return
+            pedido_ok = resultado["pedido"]
+            trozos.extend(pedido_ok if isinstance(pedido_ok, list) else [pedido_ok])
 
-        try:
-            creado = self.createPedido(resultado["pedido"])
-        except Exception as exc:  # el helper lanza si Brain falla
-            self.log("error creando pedido: %s", exc)
-            parms["Estado"] = "PP_CONFIRM"
-            self.set_message("No he podido crear el pedido. ¿Lo intento otra vez?", "No he podido crearlo.")
-            return
+        ids = []
+        kilos_suma = 0.0
+        ultimo = None
+        for trozo in trozos:
+            try:
+                creado = self.createPedido(trozo)
+            except Exception as exc:  # el helper lanza si Brain falla
+                self.log("error creando pedido: %s", exc)
+                parms["Estado"] = "PP_CONFIRM"
+                aviso = f"He creado {', '.join(ids)}. " if ids else ""
+                self.set_message(
+                    aviso + "No he podido crear el pedido. ¿Lo intento otra vez?",
+                    "No he podido crearlo.",
+                )
+                return
+            info = (creado or {}).get("pedido") or {}
+            pedido_id = info.get("pedido_id")
+            if pedido_id is None:
+                parms["Estado"] = "PP_CONFIRM"
+                aviso = f"He creado {', '.join(ids)}. " if ids else ""
+                self.set_message(aviso + "Brain no ha confirmado el pedido. ¿Lo intento otra vez?")
+                return
+            ids.append(str(pedido_id))
+            kilos = _parse_kilos(info.get("kilos_totales"))
+            if kilos:
+                kilos_suma += kilos
+            ultimo = creado
 
-        info = (creado or {}).get("pedido") or {}
-        pedido_id = info.get("pedido_id")
-        if pedido_id is None:
-            parms["Estado"] = "PP_CONFIRM"
-            self.set_message("Brain no ha confirmado el pedido. ¿Lo intento otra vez?")
-            return
-
-        kilos = _parse_kilos(info.get("kilos_totales"))
-        kilos_txt = f" de {_fmt_kg(kilos)} kg" if kilos else ""
-        self.set_message(f"Pedido {pedido_id}{kilos_txt} creado.", f"Pedido {pedido_id} creado.")
+        if len(ids) == 1:
+            kilos_txt = f" de {_fmt_kg(kilos_suma)} kg" if kilos_suma else ""
+            self.set_message(f"Pedido {ids[0]}{kilos_txt} creado.", f"Pedido {ids[0]} creado.")
+        else:
+            self.set_message(
+                f"Pedidos {', '.join(ids)} creados, {_fmt_kg(kilos_suma)} kg.",
+                f"Creados {len(ids)} pedidos.",
+            )
         parms["Pedido"] = []
         parms["Validado"] = "No"
         parms["Estado"] = "PP_WAITING_REQUEST"
-        if self.should_end_conversation_after_create(creado):
+        if self.should_end_conversation_after_create(ultimo):
             self.end_conversation()
 
     def validatePedido(self, pedido):
@@ -694,7 +984,9 @@ class PedidoPiensoAgent:
         Recibe un pedido (dict) con la estructura oficial, o la lista ``Pedido``.
         Una lista de un solo elemento se valida como ese pedido. Varios elementos
         solo son válidos si todos son de la misma granja y cada uno cumple las
-        reglas; si hay más de una granja, se rechaza. No parte un pedido grande.
+        reglas; si hay más de una granja, se rechaza. Un pedido de más de
+        27000 kg se parte en varios: ``pedido`` es entonces una lista y cada
+        elemento cumple el mínimo, el máximo, el silo y el resto de reglas.
 
         No lee ``Validado`` ni ``Estado``. No modifica ``chatGPTResponse``, no
         llama a ``set_message``, no llama a ``create_pedido`` y no llama a
@@ -718,8 +1010,9 @@ class PedidoPiensoAgent:
           una lista de varios). None si no es válido. Códigos oficiales:
           ``Granja``, ``LoteGranja`` y ``Pienso`` como en Brain; ``Silo`` como
           string del id; ``Kilos`` como int si es entero y si no como float.
-          ``FechaPedido`` se conserva tal cual: el cálculo de entrega es opcional
-          y no forma parte de esta validación.
+          ``FechaPedido`` vacía se conserva: la rellena el flujo con
+          ``fecha_entrega``. Si viene informada, tiene que ser un YYYYMMDD
+          laborable (lunes a viernes).
         - ``contexto``: ``tipo_granja``, ``etapa_actual`` (None en MADRES) y
           ``lote`` cuando ya se conocen. En una lista de varios pedidos válidos,
           ``contexto`` es la lista de contextos.
@@ -785,8 +1078,14 @@ class PedidoPiensoAgent:
             resultado = self._validar_un_pedido(item)
             if not resultado["ok"]:
                 return resultado
-            normalizados.append(resultado["pedido"])
-            contextos.append(resultado["contexto"])
+            pedido_ok = resultado["pedido"]
+            contexto = resultado["contexto"]
+            if isinstance(pedido_ok, list):
+                normalizados.extend(pedido_ok)
+                contextos.extend(contexto if isinstance(contexto, list) else [contexto] * len(pedido_ok))
+            else:
+                normalizados.append(pedido_ok)
+                contextos.append(contexto)
         aceptado = _aceptar(normalizados, contextos)
         return aceptado
 
@@ -914,6 +1213,10 @@ class PedidoPiensoAgent:
         error = self._resolver_codigos_linea(grupos, indice_piensos, indice_silos)
         if error:
             return error
+        if _mayor(_suma_grupos(grupos), KILOS_MAXIMO_PEDIDO):
+            return self._validar_pedido_grande(
+                pedido, programa, tipo, granja_oficial, lote_oficial, grupos
+            )
         error = self._validar_capacidad_silos(grupos)
         if error:
             return error
@@ -936,6 +1239,9 @@ class PedidoPiensoAgent:
             return error
 
         error = self._validar_total_kilos(grupos)
+        if error:
+            return error
+        error = self._validar_fecha_entrega(pedido.get("FechaPedido"))
         if error:
             return error
 
@@ -998,7 +1304,23 @@ class PedidoPiensoAgent:
             None,
         )
 
+    def _consulta_en_cache(self, clave):
+        cache = getattr(self, "_consultas_turno", None)
+        if not isinstance(cache, dict) or clave not in cache:
+            return _SIN_CACHE
+        return cache[clave]
+
+    def _guardar_consulta(self, clave, resultado):
+        """Guarda solo consultas correctas. Un fallo no se cachea: el turno puede reintentar."""
+        cache = getattr(self, "_consultas_turno", None)
+        if isinstance(cache, dict):
+            cache[clave] = resultado
+
     def _consultar_lista(self, nombre, clave, *args):
+        clave_cache = ("lista", nombre, args)
+        previa = self._consulta_en_cache(clave_cache)
+        if previa is not _SIN_CACHE:
+            return previa
         funcion = self._funcion_brain(nombre)
         if funcion is None:
             return None, self._fallo_consulta()
@@ -1011,9 +1333,15 @@ class PedidoPiensoAgent:
         valor = resultado[clave]
         if not isinstance(valor, list):
             return None, self._fallo_consulta()
-        return valor, None
+        correcto = (valor, None)
+        self._guardar_consulta(clave_cache, correcto)
+        return correcto
 
     def _consultar_programa(self, granja):
+        clave_cache = ("programa", granja)
+        previa = self._consulta_en_cache(clave_cache)
+        if previa is not _SIN_CACHE:
+            return previa
         funcion = self._funcion_brain("get_farm_program")
         if funcion is None:
             return None, self._fallo_consulta()
@@ -1028,7 +1356,9 @@ class PedidoPiensoAgent:
             return None, self._fallo_consulta()
         if not isinstance(programa.get("rows"), list):
             return None, self._fallo_consulta()
-        return programa, None
+        correcto = (programa, None)
+        self._guardar_consulta(clave_cache, correcto)
+        return correcto
 
     def _resolver_tipo(self, farm, programa):
         """Devuelve (tipo, conflicto).
@@ -1290,7 +1620,10 @@ class PedidoPiensoAgent:
         return propias
 
     def _validar_programa_madres(self, grupos, filas):
-        """En MADRES no hay etapas. Cada silo del programa admite un pienso."""
+        """En MADRES no hay etapas. Cada silo del programa admite un pienso.
+
+        Un pienso secundario (Principal falso) no se admite en madres.
+        """
         permitidos = {}
         for fila in filas:
             codigo = _texto(fila.get("Pienso"))
@@ -1306,6 +1639,13 @@ class PedidoPiensoAgent:
                 "Granja",
             )
         for grupo in grupos:
+            if grupo["ficha"].get("Principal") is False:
+                return _rechazo(
+                    "pienso_secundario",
+                    "En una granja de madres no se puede pedir un pienso secundario. Indica otro pienso.",
+                    "En madres no vale un pienso secundario.",
+                    "Pienso",
+                )
             if _circuito_pienso(grupo["ficha"]) != "MADRES":
                 return _rechazo(
                     "pienso_circuito",
@@ -1345,8 +1685,9 @@ class PedidoPiensoAgent:
 
         El pienso permitido en una etapa es el que aparece en una fila del
         programa de esa etapa y cuya Etapa del catálogo coincide. Un secundario
-        que solo está en el catálogo se rechaza: la regla opcional de secundarios
-        no está implementada.
+        (Principal falso) solo se admite en ENGORDE, solo en la etapa actual y
+        solo si esa etapa lo tiene en el programa. Sus kilos no pueden pasar
+        el pendiente de su fila (Prevista - Real). En la etapa siguiente no vale.
 
         El mínimo de la etapa actual solo impide pedir la etapa siguiente.
         Se puede pedir la etapa actual sin haber llegado a ese mínimo.
@@ -1377,6 +1718,7 @@ class PedidoPiensoAgent:
         etapas_pienso = self._etapas_por_pienso(por_etapa)
 
         kilos_por_etapa = {}
+        secundarios = {}
         for grupo in grupos:
             if _circuito_pienso(grupo["ficha"]) != "ENGORDE":
                 return (
@@ -1390,10 +1732,16 @@ class PedidoPiensoAgent:
                 )
             etapa_catalogo = _entero(grupo["ficha"].get("Etapa"))
             etapas_programa = etapas_pienso.get(grupo["pienso"].casefold(), [])
+            es_secundario = grupo["ficha"].get("Principal") is False
+            # El principal puede ser de la etapa actual o de la siguiente.
+            # El secundario solo de la actual, y tiene que estar en el programa.
+            etapa_permitida = etapa_catalogo == actual or (
+                not es_secundario and etapa_catalogo == siguiente
+            )
             if (
                 etapa_catalogo is None
                 or etapa_catalogo not in etapas_programa
-                or (etapa_catalogo != actual and etapa_catalogo != siguiente)
+                or not etapa_permitida
             ):
                 return (
                     _rechazo(
@@ -1418,6 +1766,17 @@ class PedidoPiensoAgent:
                 )
             kilos = sum(linea["kilos"] for linea in grupo["lineas"])
             kilos_por_etapa[etapa_catalogo] = kilos_por_etapa.get(etapa_catalogo, 0.0) + kilos
+            if es_secundario:
+                clave = grupo["pienso"].casefold()
+                info = secundarios.setdefault(
+                    clave,
+                    {"codigo": grupo["pienso"], "etapa": etapa_catalogo, "kilos": 0.0},
+                )
+                info["kilos"] += kilos
+
+        error = self._validar_secundarios(secundarios, por_etapa)
+        if error:
+            return error, actual
 
         if siguiente is not None and kilos_por_etapa.get(siguiente, 0.0) > 0:
             limites_actual = _limites_de_etapa(por_etapa.get(actual, []))
@@ -1494,6 +1853,36 @@ class PedidoPiensoAgent:
             )
         return None, actual
 
+    def _validar_secundarios(self, secundarios, por_etapa):
+        """Cada secundario se limita al pendiente de su propia fila: Prevista - Real."""
+        for info in secundarios.values():
+            filas = [
+                fila
+                for fila in por_etapa.get(info["etapa"], [])
+                if _texto(fila.get("Pienso")).casefold() == info["codigo"].casefold()
+            ]
+            limites = _limites_de_etapa(filas)
+            if limites is None:
+                return _rechazo(
+                    "pienso_secundario",
+                    f"No puedo calcular lo que queda de {info['codigo']}. Indica otro pienso.",
+                    "No puedo calcular ese pienso secundario.",
+                    "Pienso",
+                )
+            pendiente = max(0.0, limites["prevista"] - limites["real"])
+            if not _mayor(info["kilos"], pendiente):
+                continue
+            return _rechazo(
+                "pienso_secundario",
+                (
+                    f"De {info['codigo']} quedan {_fmt_kg(pendiente)} kg previstos. "
+                    "Corrige los kilos."
+                ),
+                "Demasiados kilos de ese pienso.",
+                "Kilos",
+            )
+        return None
+
     def _etapas_por_pienso(self, por_etapa):
         etapas = {}
         for etapa, filas in por_etapa.items():
@@ -1505,6 +1894,142 @@ class PedidoPiensoAgent:
                 if etapa not in destinos:
                     destinos.append(etapa)
         return etapas
+
+    def _validar_fecha_entrega(self, fecha):
+        """Una fecha vacía aún no se ha pedido. Una fecha puesta tiene que ser laborable."""
+        if not _texto(fecha):
+            return None
+        if _es_fecha_laborable(fecha):
+            return None
+        return _rechazo(
+            "fecha_invalida",
+            "La fecha de entrega tiene que ser un día laborable. ¿Qué día la quieres?",
+            "Indica un día laborable.",
+            "FechaPedido",
+        )
+
+    def _validar_pedido_grande(self, pedido, programa, tipo, granja, lote, grupos):
+        """Parte un pedido de más de 27000 kg y valida cada entrega.
+
+        El programa (etapa, máximo, secundarios) se mira sobre el total, para
+        no saltarse un límite partiéndolo. El silo y los 5000–27000 kg se
+        comprueban en cada entrega.
+        """
+        filas = self._filas_de_la_granja(programa.get("rows") or [], granja)
+        if not filas:
+            return _rechazo(
+                "programa_invalido",
+                "No hay programa de alimentación para esta granja. Indica otra granja.",
+                "Esta granja no tiene programa.",
+                "Granja",
+            )
+        if tipo == "MADRES":
+            error = self._validar_programa_madres(grupos, filas)
+        else:
+            error, _etapa = self._validar_programa_engorde(grupos, filas)
+        if error:
+            return error
+        error = self._validar_fecha_entrega(pedido.get("FechaPedido"))
+        if error:
+            return error
+        partes = self._partir_en_lineas(grupos)
+        if not partes:
+            return self._rechazo_no_divisible(grupos)
+        aceptados = []
+        contextos = []
+        for lineas in partes:
+            sub = {
+                "Granja": granja,
+                "FechaPedido": "" if pedido.get("FechaPedido") is None else _texto(pedido.get("FechaPedido")),
+                "LoteGranja": lote,
+                "Lineas": lineas,
+                "Observaciones": _texto(pedido.get("Observaciones")),
+            }
+            resultado = self._validar_un_pedido(sub)
+            if not resultado["ok"] or isinstance(resultado.get("pedido"), list):
+                return resultado if not resultado["ok"] else self._rechazo_no_divisible(grupos)
+            aceptados.append(resultado["pedido"])
+            contextos.append(resultado["contexto"])
+        return _aceptar(aceptados, contextos)
+
+    def _numero_de_pedidos(self, grupos):
+        """Entregas necesarias para caber en 27000 kg y en la capacidad de cada silo."""
+        total = _suma_grupos(grupos)
+        numero = 1
+        while _mayor(total, numero * KILOS_MAXIMO_PEDIDO):
+            numero += 1
+            if numero > 40:
+                return None
+        por_silo = {}
+        for grupo in grupos:
+            for linea in grupo["lineas"]:
+                info = por_silo.setdefault(
+                    linea["silo"],
+                    {"suma": 0.0, "capacidad": linea["capacidad"]},
+                )
+                info["suma"] += linea["kilos"]
+        for info in por_silo.values():
+            if info["capacidad"] <= _TOLERANCIA_KG:
+                return None
+            necesarios = 1
+            while _mayor(info["suma"], necesarios * info["capacidad"]):
+                necesarios += 1
+                if necesarios > 40:
+                    return None
+            numero = max(numero, necesarios)
+        if _menor(total, numero * KILOS_MINIMO_PEDIDO):
+            return None
+        return numero
+
+    def _partir_en_lineas(self, grupos):
+        """Reparte cada línea a partes iguales. None si alguna entrega no sería válida."""
+        numero = self._numero_de_pedidos(grupos)
+        if not numero or numero < 2:
+            return None
+        pedidos = [[] for _ in range(numero)]
+        for grupo in grupos:
+            trozos = [[] for _ in range(numero)]
+            for linea in grupo["lineas"]:
+                cuota = round(linea["kilos"] / numero, 4)
+                cantidades = [cuota] * (numero - 1)
+                cantidades.append(round(linea["kilos"] - cuota * (numero - 1), 4))
+                for indice, cantidad in enumerate(cantidades):
+                    if cantidad <= _TOLERANCIA_KG:
+                        continue
+                    trozos[indice].append(
+                        {"Kilos": _kilos_salida(cantidad), "Silo": str(linea["silo"])}
+                    )
+            for indice, lineas in enumerate(trozos):
+                if lineas:
+                    pedidos[indice].append({"Pienso": grupo["pienso"], "LineasPienso": lineas})
+        pedidos = [parte for parte in pedidos if parte]
+        if len(pedidos) < 2:
+            return None
+        return pedidos
+
+    def _rechazo_no_divisible(self, grupos):
+        for grupo in grupos:
+            for linea in grupo["lineas"]:
+                if _mayor(linea["kilos"], linea["capacidad"]):
+                    return _rechazo(
+                        "silo_capacidad",
+                        (
+                            f"El silo {linea['silo']} admite {_fmt_kg(linea['capacidad'])} kg "
+                            f"por entrega y no puedo partir el pedido en entregas de al menos "
+                            f"{KILOS_MINIMO_PEDIDO} kg."
+                        ),
+                        "El silo no da para partir el pedido.",
+                        "Kilos",
+                    )
+        return _rechazo(
+            "kilos_maximo",
+            (
+                f"No puedo partir este pedido en entregas de entre "
+                f"{KILOS_MINIMO_PEDIDO} y {KILOS_MAXIMO_PEDIDO} kg."
+            ),
+            "No puedo partir este pedido.",
+            "Kilos",
+        )
 
     def _validar_total_kilos(self, grupos):
         total = 0.0
@@ -1591,7 +2116,20 @@ class PedidoPiensoAgent:
     # Sugerencias al rechazar: decir qué sí vale. Nunca se cambia el pedido
     # por el usuario; solo se le orienta (la guía prohíbe sustituir solo).
     # ------------------------------------------------------------------
-    CODIGOS_PIENSO = {"pienso_etapa", "pienso_circuito", "pienso_no_permitido", "pienso_medicado"}
+    CODIGOS_PIENSO = {
+        "pienso_etapa",
+        "pienso_circuito",
+        "pienso_no_permitido",
+        "pienso_medicado",
+        "pienso_secundario",
+        "etapa_minimo",
+        "etapa_maximo",
+    }
+    _COLETILLAS = (
+        " Indica otro pienso.",
+        " Corrige los kilos o el silo.",
+        " Corrige los kilos.",
+    )
 
     def _motivo_con_sugerencia(self, resultado, pedido):
         motivo = resultado.get("motivo") or "El pedido no es válido."
@@ -1603,59 +2141,29 @@ class PedidoPiensoAgent:
             extra = extra_voz = None
         if not extra:
             return motivo, voz
-        # «Indica otro pienso.» sobra si ya decimos cuál vale.
-        for coletilla in (" Indica otro pienso.", " Corrige los kilos o el silo.", " Corrige los kilos."):
-            if motivo.endswith(coletilla):
-                motivo = motivo[: -len(coletilla)]
-                break
+        motivo = self._sin_coletilla(motivo)
+        voz = self._sin_coletilla(voz)
         return f"{motivo} {extra}", f"{voz} {extra_voz or ''}".strip()
+
+    def _sin_coletilla(self, texto):
+        for coletilla in self._COLETILLAS:
+            if texto.endswith(coletilla):
+                return texto[: -len(coletilla)]
+        return texto
 
     def _sugerencia(self, codigo, pedido):
         granja = pedido.get("Granja")
         if codigo in self.CODIGOS_PIENSO:
-            opciones = self.piensosPermitidos(granja)
-            if not opciones:
-                return None, None
-            if opciones["tipo"] == "MADRES":
-                reparto = ", ".join(f"silo {s} {p}" for s, p in opciones["silos"])
-                return f"En esta granja: {reparto}.", None
-            partes = [
-                f"{p} (hasta {_fmt_kg(k)} kg)" if k is not None else p
-                for p, k in opciones["piensos"]
-            ]
-            if not partes:
-                return None, None
-            primero = opciones["piensos"][0][0]
-            return f"Puedes pedir {' o '.join(partes)}.", f"Puedes pedir {primero}."
-
+            return self._texto_opciones(self.piensosPermitidos(granja))
         if codigo == "silo_capacidad":
-            silos = self.brain_api["get_farm_silos"](granja).get("silos") or []
-            capacidad = {_texto(s.get("Silo")): _numero(s.get("Capacidad")) or 0 for s in silos}
-            uso = {}
-            for l in pedido.get("Lineas", []):
-                for r in l.get("LineasPienso", []):
-                    uso[_texto(r.get("Silo"))] = uso.get(_texto(r.get("Silo")), 0) + (_parse_kilos(r.get("Kilos")) or 0)
-            llenos = [s for s, kg in uso.items() if kg > capacidad.get(s, 0)]
-            if not llenos:
-                return None, None
-            silo = llenos[0]
-            info = self.infoGranja(granja) or {}
-            if info.get("tipo") != "ENGORDE":
-                # En MADRES cada pienso va a su silo: no hay otro donde repartir.
-                return None, None
-            libres = [
-                f"{s} ({_fmt_kg(cap - uso.get(s, 0))} kg libres)"
-                for s, cap in capacidad.items()
-                if s != silo and cap - uso.get(s, 0) > 0
-            ]
-            if not libres:
-                return None, None
-            return f"El resto puede ir al silo {' o '.join(libres)}.", "Reparte el resto en otro silo."
-
+            return self._sugerencia_silos(granja, pedido)
         if codigo in ("kilos_minimo", "kilos_maximo"):
             total = sum(
                 _parse_kilos(r.get("Kilos")) or 0
-                for l in pedido.get("Lineas", []) for r in l.get("LineasPienso", [])
+                for l in pedido.get("Lineas") or []
+                if isinstance(l, dict)
+                for r in l.get("LineasPienso") or []
+                if isinstance(r, dict)
             )
             if codigo == "kilos_minimo":
                 faltan = KILOS_MINIMO_PEDIDO - total
@@ -1664,26 +2172,163 @@ class PedidoPiensoAgent:
             return f"Quita al menos {_fmt_kg(sobran)} kg.", f"Sobran {_fmt_kg(sobran)} kilos."
         return None, None
 
+    def _texto_opciones(self, opciones):
+        if not opciones:
+            return None, None
+        if opciones["tipo"] == "MADRES":
+            silos = [(s, p) for s, p in opciones.get("silos") or [] if _texto(p)]
+            if not silos:
+                return None, None
+            reparto = ", ".join(f"silo {s} {p}" for s, p in silos)
+            voz = ", ".join(f"silo {s} {p}" for s, p in silos)
+            return f"En esta granja: {reparto}.", voz
+        partes = [f"{p} (hasta {_fmt_kg(k)} kg)" for p, k in opciones.get("piensos") or []]
+        if not partes:
+            return None, None
+        primero = opciones["piensos"][0][0]
+        return f"Puedes pedir {' o '.join(partes)}.", f"Puedes pedir {primero}."
+
+    def _sugerencia_silos(self, granja, pedido):
+        """En ENGORDE, dice si el exceso cabe en otro silo o cuánto queda libre."""
+        if self._tipo_de_programa(granja) != "ENGORDE":
+            return None, None
+        silos, error = self._consultar_lista("get_farm_silos", "silos", _texto(granja))
+        if error or not silos:
+            return None, None
+        capacidad = {}
+        for silo in silos:
+            if not isinstance(silo, dict):
+                continue
+            numero = _texto(silo.get("Silo"))
+            cap = _numero(silo.get("Capacidad"))
+            if numero and cap is not None:
+                capacidad[numero] = cap
+        uso = {}
+        for linea in pedido.get("Lineas") or []:
+            if not isinstance(linea, dict):
+                continue
+            for reparto in linea.get("LineasPienso") or []:
+                if not isinstance(reparto, dict):
+                    continue
+                numero = _texto(reparto.get("Silo"))
+                uso[numero] = uso.get(numero, 0) + (_parse_kilos(reparto.get("Kilos")) or 0)
+        llenos = [numero for numero, kg in uso.items() if _mayor(kg, capacidad.get(numero, 0))]
+        if not llenos:
+            return None, None
+        frases = []
+        cabe_alguno = False
+        for silo in llenos:
+            exceso = uso[silo] - capacidad.get(silo, 0)
+            que_caben = []
+            que_no = []
+            for otro, cap in capacidad.items():
+                if otro == silo:
+                    continue
+                libre = cap - uso.get(otro, 0)
+                if libre <= _TOLERANCIA_KG:
+                    continue
+                texto = f"{otro} ({_fmt_kg(libre)} kg libres)"
+                if not _mayor(exceso, libre):
+                    que_caben.append(texto)
+                else:
+                    que_no.append(f"silo {otro}, {_fmt_kg(libre)} kg libres")
+            if que_caben:
+                cabe_alguno = True
+                destino = f"al silo {' o '.join(que_caben)}"
+                if len(llenos) == 1:
+                    frases.append(f"El resto puede ir {destino}.")
+                else:
+                    frases.append(f"Lo que sobra del silo {silo} puede ir {destino}.")
+            elif que_no:
+                frases.append(
+                    f"Sobran {_fmt_kg(exceso)} kg del silo {silo} y no entran: {', '.join(que_no)}."
+                )
+        if not frases:
+            return None, None
+        voz = "Reparte el resto en otro silo." if cabe_alguno else "El resto no cabe en los otros silos."
+        return " ".join(frases), voz
+
+    def _tipo_de_programa(self, granja):
+        """ENGORDE o MADRES a partir del programa, sin pasar por infoGranja."""
+        codigo = _texto(granja)
+        if not codigo:
+            return None
+        programa, error = self._consultar_programa(codigo)
+        if error or not isinstance(programa, dict):
+            return None
+        tipo = _texto(programa.get("program_type")).upper()
+        if tipo in ("ENGORDE", "MADRES"):
+            return tipo
+        filas = [fila for fila in self._filas_de_la_granja(programa.get("rows") or [], codigo) if isinstance(fila, dict)]
+        if any(_entero(fila.get("Etapa")) is not None for fila in filas):
+            return "ENGORDE"
+        if any(_entero(fila.get("Silo")) is not None and _texto(fila.get("Pienso")) for fila in filas):
+            return "MADRES"
+        return None
+
+    def _tope_sugerido(self, margen):
+        """Kilos que se pueden ofrecer: no más de 27000 ni un pedido menor de 5000."""
+        if margen is None:
+            return None
+        tope = min(float(margen), float(KILOS_MAXIMO_PEDIDO))
+        if _menor(tope, KILOS_MINIMO_PEDIDO):
+            return None
+        return tope
+
     def piensosPermitidos(self, granja):
-        """Qué piensos se pueden pedir ahora mismo en la granja, para sugerirlos.
+        """Qué se puede pedir ahora, con el mismo criterio que validatePedido.
 
-        TODO Persona 3: revisar. Reutiliza los helpers de validatePedido.
-          ENGORDE: {"tipo": "ENGORDE", "piensos": [(codigo, max_kg | None), ...]}
-                   etapa actual (principal) y, si ya se alcanzó su mínimo, la siguiente.
-                   max_kg = máximo de la etapa - Real. Sin medicados en la última etapa.
-          MADRES:  {"tipo": "MADRES", "silos": [(silo, pienso), ...]}
+        No usa infoGranja: si esa consulta no puede resumir la granja, la pista
+        sigue saliendo del programa y del catálogo.
+
+        ENGORDE: {"tipo": "ENGORDE", "piensos": [(codigo, max_kg), ...]}
+          Código oficial del catálogo, sin distinguir mayúsculas, y solo si su
+          Etapa es la del programa. Principal de la etapa actual y, si el Real
+          ya cubre el mínimo, el de la siguiente. Secundario solo de la etapa
+          actual, hasta su Prevista - Real. Sin medicados en la última etapa.
+          max_kg = min(margen de esa etapa, 27000). No se ofrece si queda por
+          debajo de 5000 kg.
+        MADRES: {"tipo": "MADRES", "silos": [(silo, pienso), ...]} sin silos
+          que no tengan pienso.
+        None si no se puede calcular.
         """
-        info = self.infoGranja(granja)
-        if not info:
+        codigo_granja = _texto(granja)
+        tipo = self._tipo_de_programa(codigo_granja)
+        if tipo is None:
             return None
-        if info["tipo"] == "MADRES":
-            return {"tipo": "MADRES", "silos": info.get("silos") or []}
+        programa, error = self._consultar_programa(codigo_granja)
+        if error or not isinstance(programa, dict):
+            return None
+        filas = self._filas_de_la_granja(programa.get("rows") or [], codigo_granja)
+        if tipo == "MADRES":
+            return self._opciones_madres(filas)
+        return self._opciones_engorde(filas)
 
-        programa, error = self._consultar_programa(granja)
-        if error:
+    def _opciones_madres(self, filas):
+        vistos = set()
+        silos = []
+        for fila in filas:
+            if not isinstance(fila, dict):
+                continue
+            numero = _entero(fila.get("Silo"))
+            pienso = _texto(fila.get("Pienso"))
+            if numero is None or not pienso:
+                continue
+            clave = (numero, pienso.casefold())
+            if clave in vistos:
+                continue
+            vistos.add(clave)
+            silos.append((numero, pienso))
+        if not silos:
             return None
+        silos.sort(key=lambda par: (par[0], par[1].casefold()))
+        return {"tipo": "MADRES", "silos": silos}
+
+    def _opciones_engorde(self, filas):
         por_etapa = {}
-        for fila in self._filas_de_la_granja(programa.get("rows") or [], granja):
+        for fila in filas:
+            if not isinstance(fila, dict):
+                continue
             etapa = _entero(fila.get("Etapa"))
             if etapa is not None:
                 por_etapa.setdefault(etapa, []).append(fila)
@@ -1692,83 +2337,181 @@ class PedidoPiensoAgent:
         actual = _etapa_actual(por_etapa)
         siguiente = _etapa_siguiente(por_etapa, actual)
         ultima = _ultima_etapa(por_etapa)
-
-        piensos, _ = self._consultar_lista("get_piensos", "piensos")
-        fichas = {_texto(p.get("Pienso")): p for p in (piensos or []) if isinstance(p, dict)}
+        piensos, error = self._consultar_lista("get_piensos", "piensos")
+        if error:
+            return None
+        indice = self._indice_piensos(piensos or [])
 
         etapas = [actual]
         limites_actual = _limites_de_etapa(por_etapa.get(actual, []))
-        if siguiente is not None and limites_actual and not _menor(limites_actual["real"], limites_actual["minimo"]):
+        if (
+            siguiente is not None
+            and limites_actual
+            and not _menor(limites_actual["real"], limites_actual["minimo"])
+        ):
             etapas.append(siguiente)
 
         resultado = []
+        vistos = set()
         for etapa in etapas:
             limites = _limites_de_etapa(por_etapa.get(etapa, []))
-            margen = max(0.0, limites["maximo"] - limites["real"]) if limites else None
-            if margen is not None and margen <= _TOLERANCIA_KG:
-                continue  # etapa ya llena
+            margen_etapa = max(0.0, limites["maximo"] - limites["real"]) if limites else None
             for fila in por_etapa.get(etapa, []):
-                codigo = _texto(fila.get("Pienso"))
-                ficha = fichas.get(codigo, {})
-                if not codigo or ficha.get("Principal") is False:
+                ficha = self._ficha_pienso(fila.get("Pienso"), indice)
+                if not isinstance(ficha, dict):
+                    continue
+                codigo = _texto(ficha.get("Pienso"))
+                if not codigo or codigo.casefold() in vistos:
+                    continue
+                if _entero(ficha.get("Etapa")) != etapa:
                     continue
                 if etapa == ultima and ficha.get("Medicado") is True:
                     continue
-                if codigo not in [c for c, _ in resultado]:
-                    resultado.append((codigo, margen))
-        return {"tipo": "ENGORDE", "piensos": resultado[:3]}
+                if ficha.get("Principal") is False:
+                    if etapa != actual:
+                        continue
+                    propias = [
+                        candidata
+                        for candidata in por_etapa.get(etapa, [])
+                        if _texto(candidata.get("Pienso")).casefold() == codigo.casefold()
+                    ]
+                    limites_propio = _limites_de_etapa(propias)
+                    if limites_propio is None:
+                        continue
+                    pendiente = max(0.0, limites_propio["prevista"] - limites_propio["real"])
+                    margen = min(pendiente, margen_etapa) if margen_etapa is not None else pendiente
+                else:
+                    margen = margen_etapa
+                tope = self._tope_sugerido(margen)
+                if tope is None:
+                    continue
+                vistos.add(codigo.casefold())
+                resultado.append((codigo, tope))
+        return {"tipo": "ENGORDE", "piensos": resultado}
 
     def infoGranja(self, granja):
         """Datos para el mensaje informativo de la granja (opcional 5).
 
-        TODO Persona 3: revisar o sustituir. Versión mínima que reutiliza los
-        helpers de validatePedido. Devuelve:
-          ENGORDE: {"tipo": "ENGORDE", "etapa": int, "pienso": str|None,
-                    "pendiente": float|None}   # pendiente = Prevista - Real (>= 0)
-          MADRES:  {"tipo": "MADRES", "silos": [(silo, pienso), ...]}
-          None si no se puede calcular.
-        """
-        programa, error = self._consultar_programa(granja)
-        if error:
-            return None
-        filas = self._filas_de_la_granja(programa.get("rows") or [], granja)
-        tipo = _texto(programa.get("program_type")).upper()
+        No lanza: si Brain falla o faltan datos, devuelve None y el turno sigue.
+        Reutiliza la caché de ``_consultar_programa`` y ``_consultar_lista``.
 
+        ENGORDE: {"tipo": "ENGORDE", "etapa": int, "pienso": str|None,
+                  "pendiente": float|None}
+            etapa: la misma que validatePedido (la más alta con Real > 0; si
+            todas están a 0, la 1).
+            pienso: el de esa etapa que el catálogo marca Principal y cuya
+            Etapa del catálogo es esa etapa, si además sale en el programa.
+            None si el catálogo no tiene un principal para la etapa.
+            pendiente: max(0, Prevista - Real) de la fila de referencia de la
+            etapa (la de mayor Real), la misma que usa validatePedido para
+            limitar los kilos. None si esa fila no se puede leer.
+        MADRES: {"tipo": "MADRES", "silos": [(silo, pienso), ...]}
+            El reparto sale de las filas del programa, no de get_farm_silos
+            (ese endpoint solo trae la capacidad).
+        El programa es de la granja, no del lote: varios lotes no cambian
+        la etapa ni el pendiente.
+        """
+        try:
+            return self._datos_info_granja(granja)
+        except Exception as exc:
+            self.log("infoGranja %s no disponible: %s", granja, exc)
+            return None
+
+    def _datos_info_granja(self, granja):
+        codigo = _texto(granja)
+        if not codigo:
+            return None
+        programa, error = self._consultar_programa(codigo)
+        if error or not isinstance(programa, dict):
+            return None
+        filas = self._filas_de_la_granja(programa.get("rows") or [], codigo)
+        tipo = _texto(programa.get("program_type")).upper()
         if tipo == "MADRES":
-            silos = sorted(
-                {(_entero(f.get("Silo")), _texto(f.get("Pienso"))) for f in filas if _entero(f.get("Silo")) is not None}
-            )
-            return {"tipo": "MADRES", "silos": silos}
+            return self._info_madres(filas)
         if tipo != "ENGORDE":
             return None
+        return self._info_engorde(filas)
 
+    def _info_madres(self, filas):
+        vistos = set()
+        silos = []
+        for fila in filas:
+            if not isinstance(fila, dict):
+                continue
+            numero = _entero(fila.get("Silo"))
+            pienso = _texto(fila.get("Pienso"))
+            if numero is None or not pienso:
+                continue
+            clave = (numero, pienso.casefold())
+            if clave in vistos:
+                continue
+            vistos.add(clave)
+            silos.append((numero, pienso))
+        if not silos:
+            return None
+        silos.sort(key=lambda par: (par[0], par[1].casefold()))
+        return {"tipo": "MADRES", "silos": silos}
+
+    def _info_engorde(self, filas):
         por_etapa = {}
         for fila in filas:
+            if not isinstance(fila, dict):
+                continue
             etapa = _entero(fila.get("Etapa"))
-            if etapa is not None:
-                por_etapa.setdefault(etapa, []).append(fila)
+            if etapa is None:
+                continue
+            por_etapa.setdefault(etapa, []).append(fila)
         if not por_etapa:
             return None
         actual = _etapa_actual(por_etapa)
         filas_actual = por_etapa.get(actual, [])
-
-        # Pienso principal de la etapa: el que el catálogo marca como Principal.
-        pienso = None
         piensos, error = self._consultar_lista("get_piensos", "piensos")
-        principales = {
-            _texto(p.get("Pienso")) for p in (piensos or []) if isinstance(p, dict) and p.get("Principal") is True
-        }
-        candidatos = [_texto(f.get("Pienso")) for f in filas_actual if _texto(f.get("Pienso"))]
-        for codigo in candidatos:
-            if codigo in principales:
-                pienso = codigo
-                break
-        if pienso is None and candidatos:
-            pienso = candidatos[0]
-
+        if error:
+            return None
+        pienso = self._pienso_principal_etapa(filas_actual, actual, piensos or [])
         limites = _limites_de_etapa(filas_actual)
-        pendiente = max(0.0, limites["prevista"] - limites["real"]) if limites else None
-        return {"tipo": "ENGORDE", "etapa": actual, "pienso": pienso, "pendiente": pendiente}
+        pendiente = None
+        if limites is not None:
+            pendiente = max(0.0, limites["prevista"] - limites["real"])
+        return {
+            "tipo": "ENGORDE",
+            "etapa": actual,
+            "pienso": pienso,
+            "pendiente": pendiente,
+        }
+
+    def _pienso_principal_etapa(self, filas, etapa, piensos):
+        """Código oficial del principal de la etapa, o None.
+
+        Tiene que estar en las filas de esta etapa y el catálogo tiene que
+        marcarlo Principal con esa misma Etapa. No se sustituye por otro
+        pienso de la etapa si no hay principal: un secundario no se anuncia
+        como principal. Si hay varios, se prefiere el de la fila de referencia
+        (la que aporta el pendiente).
+        """
+        indice = self._indice_piensos(piensos)
+
+        def oficial(codigo):
+            ficha = self._ficha_pienso(codigo, indice)
+            if not isinstance(ficha, dict) or ficha.get("Principal") is not True:
+                return None
+            if _entero(ficha.get("Etapa")) != etapa:
+                return None
+            codigo_oficial = _texto(ficha.get("Pienso"))
+            return codigo_oficial or None
+
+        referencia = _fila_de_referencia(filas)
+        if referencia is not None:
+            codigo = oficial(referencia.get("Pienso"))
+            if codigo:
+                return codigo
+        for fila in filas:
+            if not isinstance(fila, dict):
+                continue
+            codigo = oficial(fila.get("Pienso"))
+            if codigo:
+                return codigo
+        return None
 
     def handle_info_state(self, estado):
         model_parms = self.chatGPTResponse["ModelParms"]
