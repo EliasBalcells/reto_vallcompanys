@@ -61,6 +61,13 @@
   table.lineas td.n { text-align: right; font-variant-numeric: tabular-nums; }
   .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 7px; vertical-align: 0; }
 
+  .prog { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+  .prog .cuando { font-weight: 650; font-variant-numeric: tabular-nums; min-width: 92px; }
+  .prog .que { flex: 1; min-width: 0; }
+  .prog .que small { display: block; color: var(--muted); font-size: 12.5px; }
+  .chip.pendiente { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .chip.fallido { background: var(--warn-soft); color: var(--warn); font-weight: 600; }
+  .prog.hecho { opacity: .7; }
   .vacio { text-align: center; color: var(--muted); padding: 34px 20px; }
   .vacio b { color: var(--ink); display: block; margin-bottom: 6px; font-size: 16px; }
   .vacio q { display: block; margin-top: 10px; font-style: italic; }
@@ -116,6 +123,10 @@
 
   <div class="cols">
     <section>
+      <div id="prog-wrap" hidden>
+        <h2>Programados</h2>
+        <div class="feed" id="programados" style="margin-bottom:22px"></div>
+      </div>
       <h2>Pedidos</h2>
       <div class="feed" id="feed"></div>
     </section>
@@ -146,7 +157,7 @@ function haceCuanto(iso) {
 }
 
 const BASE = location.pathname.replace(/\/?$/, "/");  // funciona con /dashboard y /dashboard/
-let pedidos = [], granjas = [], vistos = null;
+let pedidos = [], granjas = [], programadosLista = [], vistos = null;
 const nombreGranja = cod => (granjas.find(g => g.granja === cod) || {}).nombre || `Granja ${cod}`;
 
 function pintarKpis() {
@@ -179,6 +190,24 @@ function tarjetaPedido(p, nuevo) {
     <div class="stack">${stack}</div>
     <table class="lineas">${filas}</table>
   </article>`;
+}
+
+const DIAS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+function cuandoTxt(s) {  // «2026-11-29 08:00» -> «dom 29/11 · 08:00»
+  const [f, h] = s.split(" "); const [y, m, d] = f.split("-").map(Number);
+  return `${DIAS[new Date(y, m - 1, d).getDay()]} ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")} · ${h}`;
+}
+function pintarProgramados() {
+  const wrap = document.getElementById("prog-wrap");
+  wrap.hidden = !programadosLista.length;
+  const estados = { pendiente: "Pendiente", ejecutando: "Creando…", creado: "Creado", fallido: "No creado", cancelado: "Cancelado" };
+  document.getElementById("programados").innerHTML = programadosLista.map(p => {
+    const detalle = p.estado === "creado" ? `pedido #${esc(p.resultado)}` : p.estado === "fallido" ? esc(p.resultado) : `n.º ${esc(p.id)}`;
+    return `<article class="card prog ${p.estado === "pendiente" ? "" : "hecho"}">
+      <span class="cuando">${cuandoTxt(p.ejecutar)}</span>
+      <span class="que"><b>${esc(nombreGranja(p.granja))}</b> · ${fmt(p.kilos)} kg<small>${detalle}</small></span>
+      <span class="chip ${esc(p.estado)}">${estados[p.estado] || esc(p.estado)}</span></article>`;
+  }).join("");
 }
 
 function pintarPedidos() {
@@ -257,7 +286,10 @@ function marcar(ok, texto) {
 async function cargarPedidos() {
   try {
     const r = await fetch(BASE + "api/pedidos");
-    const nuevos = (await r.json()).pedidos;
+    const datos = await r.json();
+    const nuevos = datos.pedidos;
+    programadosLista = datos.programados || [];
+    pintarProgramados();
     const cambio = JSON.stringify(nuevos.map(p => p.pedido_id)) !== JSON.stringify(pedidos.map(p => p.pedido_id));
     pedidos = nuevos;
     pintarKpis();

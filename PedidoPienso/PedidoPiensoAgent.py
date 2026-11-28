@@ -8,6 +8,7 @@ try:
 except ImportError:  # Python 3.8
     ZoneInfo = None
 
+from PedidoPienso import programados
 from PedidoPienso.matching import match_granja, match_pienso, match_silo, normalize
 from common.brain_cache import cached_brain_api
 
@@ -317,6 +318,14 @@ def _lista_silos(silos):
     return f"en los silos {', '.join(silos[:-1])} y {silos[-1]}"
 
 
+_DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
+
+
+def _cuando(momento):
+    """«sáb 29/11 a las 08:00» para un pedido programado."""
+    return f"{_DIAS_SEMANA[momento.weekday()]} {momento:%d/%m} a las {momento:%H:%M}"
+
+
 def _fmt_kg(valor):
     if abs(valor - round(valor)) < 0.05:
         return str(int(round(valor)))
@@ -539,6 +548,8 @@ class PedidoPiensoAgent:
         "PP_INFO_PROGRAM",
         "PP_INFO_PEDIDO",
         "PP_INFO_SIMULAR",
+        "PP_INFO_PROGRAMADOS",
+        "PP_CANCEL_PROGRAMADO",
     }
     VALID_STATES = {
         "PP_WAITING_REQUEST",
@@ -550,6 +561,8 @@ class PedidoPiensoAgent:
         "PP_INFO_PROGRAM",
         "PP_INFO_PEDIDO",
         "PP_INFO_SIMULAR",
+        "PP_INFO_PROGRAMADOS",
+        "PP_CANCEL_PROGRAMADO",
         "PP_EXIT",
     }
 
@@ -685,14 +698,28 @@ class PedidoPiensoAgent:
                 "Pedido": model_parms.get("Pedido") if isinstance(model_parms.get("Pedido"), list) else [],
                 "Estado": estado,
                 "Validado": "No",
+                "Programado": "",
             },
             "Message_text": _texto(respuesta.get("Message_text")),
             "Message_voice": _texto(respuesta.get("Message_voice")),
         }
         parms = self.chatGPTResponse["ModelParms"]
+        self._programado = None
+        self._programado_id = _texto(model_parms.get("ProgramadoId"))
 
         if estado == "PP_EXIT":
             return
+        if estado in self.INFO_STATES:
+            parms["Programado"] = _texto(prev_parms.get("Programado"))
+        else:
+            # Pedido programado: «créalo mañana a las 8» -> ModelParms.Programado.
+            programado = _texto(model_parms.get("Programado"))
+            if programado:
+                momento, error = programados.interpretar(programado)
+                if error:
+                    return self._capturar(error)
+                self._programado = momento
+                parms["Programado"] = momento.strftime(programados.FORMATO)
         if estado in self.INFO_STATES:
             # Las consultas no tocan el pedido en curso. La granja por la que se
             # pregunta llega en el Pedido del LLM y solo se usa para la consulta.
@@ -804,6 +831,7 @@ class PedidoPiensoAgent:
             and _texto(prev_parms.get("Validado")) == "Si"
             and bool(prev_lista)
             and self._clave_lista(prev_lista) == self._clave_lista(pedidos_ok)
+            and _texto(prev_parms.get("Programado")) == _texto(parms.get("Programado"))
         )
         if confirmado:
             parms["Estado"] = "PP_CREATE"
@@ -813,6 +841,10 @@ class PedidoPiensoAgent:
             texto, voz = self._resumen(pedidos_ok[0])
         else:
             texto, voz = self._resumen_pedidos(pedidos_ok)
+        if getattr(self, "_programado", None):
+            cuando = _cuando(self._programado)
+            texto = texto.replace("¿Lo confirmo?", f"Lo crearé el {cuando}. ¿Lo programo?")
+            voz = voz.replace("¿Lo confirmo?", f"Lo crearé el {cuando}. ¿Lo programo?")
         self.set_message(texto, voz)
 
     def _clave_lista(self, pedidos):
@@ -966,7 +998,13 @@ class PedidoPiensoAgent:
                     return f"¿En qué silo van los {_fmt_kg(kilos)} kg de {linea['Pienso']}?"
         if not pedido["FechaPedido"]:
             # Vacía: la fecha del mensaje, o la entrega automática si no dijo ninguna.
-            pedido["FechaPedido"] = fecha_entrega(self.userMessageText) or fecha_entrega(None) or ""
+            programado = getattr(self, "_programado", None)
+            if programado:
+                # Programado: la entrega cuenta desde que se cree, no desde ahora
+                # (y «mañana a las 8» es la hora de creación, no la de entrega).
+                pedido["FechaPedido"] = fecha_entrega(None, ahora=programado) or ""
+            else:
+                pedido["FechaPedido"] = fecha_entrega(self.userMessageText) or fecha_entrega(None) or ""
             if not pedido["FechaPedido"]:
                 return "No he podido calcular la fecha de entrega. ¿Qué día la quieres?"
             return None
@@ -1083,6 +1121,9 @@ class PedidoPiensoAgent:
                 return
             pedido_ok = resultado["pedido"]
             trozos.extend(pedido_ok if isinstance(pedido_ok, list) else [pedido_ok])
+
+        if _texto(parms.get("Programado")):
+            return self._programar(parms, trozos)
 
         ids = []
         kilos_suma = 0.0
@@ -2675,6 +2716,10 @@ class PedidoPiensoAgent:
             filtrado = self._info_granjas_filtradas() if estado == "PP_INFO_FARMS" else None
             if estado == "PP_INFO_PEDIDO":
                 texto, voz = self._info_pedido()
+            elif estado == "PP_INFO_PROGRAMADOS":
+                texto, voz = self._info_programados()
+            elif estado == "PP_CANCEL_PROGRAMADO":
+                texto, voz = self._cancelar_programado()
             elif estado == "PP_INFO_SIMULAR":
                 texto, voz = self._info_simular()
             elif filtrado:
@@ -2945,6 +2990,98 @@ class PedidoPiensoAgent:
             f"Total {_fmt_kg(total)} kg.{pregunta}",
             f"Pedido de {_fmt_kg(total)} kilos, {estado}.{pregunta}",
         )
+
+
+    # ------------------------------------------------------------------
+    # Pedidos programados: se confirman ahora y se crean a su hora
+    # (PedidoPienso/programados.py y el planificador de app.py).
+    # ------------------------------------------------------------------
+    def _programar(self, parms, trozos):
+        momento, error = programados.interpretar(parms.get("Programado"))
+        if error:
+            parms["Estado"] = "PP_CAPTURE"
+            parms["Validado"] = "No"
+            self.set_message(error)
+            return
+        # Si la entrega es la automática, se recalcula cuando se cree de verdad.
+        fecha_auto = all(t.get("FechaPedido") == fecha_entrega(None, ahora=momento) for t in trozos)
+        try:
+            programado_id = programados.programar(trozos, momento, fecha_auto)
+        except Exception as exc:
+            self.log("no se pudo programar el pedido: %s", exc)
+            parms["Estado"] = "PP_CONFIRM"
+            self.set_message("No he podido programar el pedido. ¿Lo intento otra vez?", "No he podido programarlo.")
+            return
+        kilos = sum(_parse_kilos(r.get("Kilos")) or 0 for t in trozos for l in t["Lineas"] for r in l["LineasPienso"])
+        nombre = self._nombre_granja(trozos[0]["Granja"])
+        cuando = _cuando(momento)
+        self.set_message(
+            f"Programado (n.º {programado_id}): {_fmt_kg(kilos)} kg para {nombre}. "
+            f"Lo crearé el {cuando} si sigue siendo válido.",
+            f"Programado para el {cuando}.",
+        )
+        parms["Pedido"] = []
+        parms["Validado"] = "No"
+        parms["Programado"] = ""
+        parms["Estado"] = "PP_WAITING_REQUEST"
+
+    def _nombre_granja(self, granja):
+        nombre = (getattr(self, "_nombres_granja", None) or {}).get(granja)
+        if nombre:
+            return nombre
+        try:
+            farms = self.brain_api["get_farms"](vigente_only=False).get("farms") or []
+            self._nombres_granja = {_texto(f.get("Granja")): _texto(f.get("Nombre")) for f in farms}
+            return self._nombres_granja.get(granja) or f"la granja {granja}"
+        except Exception:
+            return f"la granja {granja}"
+
+    def _describir_programado(self, fila):
+        momento = datetime.strptime(fila["ejecutar"], programados.FORMATO)
+        return f"n.º {fila['id']}, {self._nombre_granja(fila['granja'])}, {_fmt_kg(fila['kilos'])} kg, el {_cuando(momento)}"
+
+    def _info_programados(self):
+        pendientes = programados.listar(estado="pendiente")
+        partes = []
+        if pendientes:
+            n = len(pendientes)
+            partes.append(
+                f"Tienes {n} pedido{'s' if n > 1 else ''} programado{'s' if n > 1 else ''}: "
+                + "; ".join(self._describir_programado(f) for f in pendientes[:5]) + "."
+            )
+        for fila in programados.recientes(limit=3):
+            if fila["estado"] == "creado":
+                partes.append(f"El n.º {fila['id']} ya se creó: pedido {fila['resultado']}.")
+            elif fila["estado"] == "fallido":
+                partes.append(f"El n.º {fila['id']} no se pudo crear: {fila['resultado']}")
+        if not partes:
+            return "No tienes pedidos programados.", "No tienes pedidos programados."
+        voz = f"Tienes {len(pendientes)} programados." if pendientes else "No tienes pedidos pendientes."
+        return " ".join(partes), voz
+
+    def _cancelar_programado(self):
+        pendientes = programados.listar(estado="pendiente")
+        if not pendientes:
+            return "No tienes pedidos programados.", "No tienes pedidos programados."
+        elegido = None
+        numero = re.sub(r"\D", "", getattr(self, "_programado_id", "") or "")
+        if numero:
+            elegido = next((f for f in pendientes if f["id"] == int(numero)), None)
+            if elegido is None:
+                return f"No tengo ningún programado con el n.º {numero}.", "No encuentro ese programado."
+        else:
+            granja, _ = self._granja_para_consulta(obligatoria=False)
+            candidatos = [f for f in pendientes if not granja or f["granja"] == granja]
+            if len(candidatos) == 1:
+                elegido = candidatos[0]
+            elif not candidatos:
+                return "No hay pedidos programados para esa granja.", "No hay programados para esa granja."
+            else:
+                lista = "; ".join(self._describir_programado(f) for f in candidatos[:5])
+                return f"¿Cuál cancelo? {lista}. Dime el número.", "¿Cuál cancelo? Dime el número."
+        if programados.cancelar(elegido["id"]):
+            return f"Cancelado el programado {self._describir_programado(elegido)}.", "Programado cancelado."
+        return "Ese programado ya no estaba pendiente.", "Ya no estaba pendiente."
 
     def createPedido(self, pedido):
         """Crea en Brain un pedido ya validado y normalizado (salida de validatePedido)."""

@@ -317,4 +317,9 @@ if __name__ == "__main__":
         except Exception:
             logger.exception("Fallo el auto-registro al arrancar")
 
+    # Pedidos programados («hazlo mañana a las 8»): este hilo los crea a su hora.
+    from PedidoPienso.programados import iniciar_planificador
+
+    iniciar_planificador(build_pedido_pienso_brain_api, logger)
+
     app.run(host="0.0.0.0", port=LOCAL_PORT, debug=False, use_reloader=False)

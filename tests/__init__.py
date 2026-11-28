@@ -5,3 +5,4 @@ import os
 os.environ["BRAIN_PREFETCH"] = "0"
 # Los pedidos que crean los tests no van al registro del dashboard.
 os.environ["DASHBOARD_DB"] = ":memory:"
+os.environ["PROGRAMADOS_DB"] = ":memory:"

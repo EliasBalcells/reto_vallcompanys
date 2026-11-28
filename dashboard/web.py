@@ -24,7 +24,15 @@ def crear_blueprint(brain_api_factory, logger=None):
 
     @bp.route("/api/pedidos", methods=["GET"])
     def api_pedidos():
-        return jsonify({"pedidos": store.list_pedidos()})
+        from PedidoPienso import programados
+
+        try:
+            prog = programados.listar(estado="pendiente") + programados.recientes(limit=5)
+        except Exception:
+            prog = []
+        for fila in prog:
+            fila.pop("pedidos", None)  # el detalle no hace falta en el panel
+        return jsonify({"pedidos": store.list_pedidos(), "programados": prog})
 
     @bp.route("/api/granjas", methods=["GET"])
     def api_granjas():
