@@ -40,6 +40,12 @@ class SimulacionTest(unittest.TestCase):
         self.assertIn("silo 1", r["reply"])
         self.assertNotIn("silo 2", r["reply"])
 
+    def test_kilos_en_toneladas(self):
+        # Reutiliza kilos_hablados: «10 toneladas» son 10000 kg.
+        r = self.simular("los olivos", linea("crecimiento 31", "10 toneladas", "1"))
+        self.assertTrue(r["reply"].startswith("Sí, cabe"), r["reply"])
+        self.assertIn("10000 kg", r["reply"])
+
     def test_sin_silo_varios_silos_redaccion(self):
         # 8000 kg caben en los dos silos de Los Olivos.
         r = self.simular("los olivos", linea("crecimiento 31", 8000))

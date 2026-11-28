@@ -2777,7 +2777,7 @@ class PedidoPiensoAgent:
 
         repartos = [r for l in pedido["Lineas"] for r in l["LineasPienso"]]
         for r in repartos:
-            kilos = _parse_kilos(_texto(r.get("Kilos")).replace(".", ""))
+            kilos = kilos_hablados(r.get("Kilos"))
             if kilos is None:
                 return "¿Cuántos kilos quieres simular?", "¿Cuántos kilos?"
             r["Kilos"] = str(_kilos_salida(kilos))
