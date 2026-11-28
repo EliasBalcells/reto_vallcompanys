@@ -8,7 +8,7 @@ try:
 except ImportError:  # Python 3.8
     ZoneInfo = None
 
-from PedidoPienso import consumo, programados, sanidad, tiempo
+from PedidoPienso import consumo, programados, recomendaciones, sanidad, stock, tiempo
 from PedidoPienso.matching import match_granja, match_pienso, match_silo, normalize
 from common.brain_cache import cached_brain_api
 
@@ -81,6 +81,18 @@ PARTE_RE = re.compile(
 
 def pide_parte(texto):
     return bool(PARTE_RE.search(normalize(texto)))
+
+
+# Peticiones claras de recomendaciones o avisos. Misma red de seguridad que el parte.
+RECOMENDACIONES_RE = re.compile(
+    r"\b(que me recomiendas|que recomiendas|recomendacion(es)?|recomiendame|que deberia pedir|que debo pedir|"
+    r"que tengo que pedir|que hay que pedir|que toca pedir|que pido hoy|que hago hoy|que toca hoy|"
+    r"hay (algun )?avisos?|algun aviso|dame los avisos|avisos( de hoy)?|prioridades|que es urgente)\b"
+)
+
+
+def pide_recomendaciones(texto):
+    return bool(RECOMENDACIONES_RE.search(normalize(texto)))
 
 
 def quiere_salir(texto):
@@ -568,6 +580,7 @@ class PedidoPiensoAgent:
         "PP_INFO_CONSUMO",
         "PP_INFO_TIEMPO",
         "PP_INFO_PARTE",
+        "PP_INFO_RECOMENDACIONES",
     }
     ESTADOS_SANIDAD = {
         "PP_SANIDAD_INCIDENCIA", "PP_SANIDAD_BAJAS", "PP_SANIDAD_CERRAR", "PP_INFO_SANIDAD", "PP_INFO_CONSUMO",
@@ -591,6 +604,7 @@ class PedidoPiensoAgent:
         "PP_INFO_CONSUMO",
         "PP_INFO_TIEMPO",
         "PP_INFO_PARTE",
+        "PP_INFO_RECOMENDACIONES",
         "PP_EXIT",
     }
 
@@ -721,6 +735,8 @@ class PedidoPiensoAgent:
             estado = "PP_EXIT"
         elif estado == "PP_WAITING_REQUEST" and pide_parte(self.userMessageText):
             estado = "PP_INFO_PARTE"
+        elif estado == "PP_WAITING_REQUEST" and pide_recomendaciones(self.userMessageText):
+            estado = "PP_INFO_RECOMENDACIONES"
 
         self.chatGPTResponse = {
             "ModelName": self.AGENT_NAME,
@@ -2919,6 +2935,8 @@ class PedidoPiensoAgent:
                 texto, voz = self._info_tiempo()
             elif estado == "PP_INFO_PARTE":
                 texto, voz = self._parte_del_dia()
+            elif estado == "PP_INFO_RECOMENDACIONES":
+                texto, voz = self._recomendaciones()
             elif estado in self.ESTADOS_SANIDAD:
                 texto, voz = self._libro_sanitario(estado)
             elif filtrado:
@@ -3570,6 +3588,66 @@ class PedidoPiensoAgent:
         resumen_voz = ("Parte: " + ", ".join(voz) + ".") if voz else "Todo en orden."
         return "Parte del día. " + " ".join(partes), resumen_voz
 
+    # ------------------------------------------------------------------
+    # Recomendaciones y avisos (funcionalidad adicional). Solo sugieren: nunca crean nada.
+    # ------------------------------------------------------------------
+    def _recomendaciones(self):
+        """«¿Qué me recomiendas?»: qué granja necesita qué, de más a menos urgente."""
+        try:
+            hallazgos = recomendaciones.analizar(
+                recomendaciones.reunir(self.brain_api, log=self.log), proponer=self._proponer_pedido
+            )
+        except Exception as exc:
+            self.log("recomendaciones no disponibles: %s", exc)
+            return "No he podido preparar las recomendaciones ahora.", "No he podido preparar las recomendaciones."
+        if getattr(self, "_granja_consulta", ""):  # solo la granja que nombra, no la del pedido en curso
+            granja, aviso = self._granja_para_consulta(obligatoria=False)
+            if aviso:
+                return aviso, aviso
+            elegido = next((h for h in hallazgos if h["granja"] == granja), None)
+            if elegido:
+                return recomendaciones.detalle(elegido)
+            return f"{self._nombre_granja(granja)} no está entre las granjas vigentes.", "No está entre las vigentes."
+        return recomendaciones.resumen(hallazgos)
+
+    def _proponer_pedido(self, ficha):
+        """Pedido sugerido para una granja con poco stock, ya validado; None si no hay uno razonable."""
+        stock_granja, cons = ficha["stock"], ficha["consumo"]
+        if not stock_granja or not cons:
+            return None
+        try:
+            opciones = self.piensosPermitidos(ficha["granja"])
+        except Exception as exc:
+            self.log("recomendaciones: sin opciones para %s: %s", ficha["granja"], exc)
+            return None
+        if not opciones:
+            return None
+        libres = {n["silo"]: n["capacidad"] - n["kg"] for n in stock_granja["silos"]}
+        if opciones["tipo"] == "ENGORDE":
+            if not opciones["piensos"]:
+                return None
+            pienso, max_kg = opciones["piensos"][0]  # el principal de la etapa actual
+            silo = max(libres, key=libres.get)  # el silo con más hueco
+            tope = min(max_kg, KILOS_MAXIMO_PEDIDO, libres[silo])
+        else:
+            nivel = {n["silo"]: n["pct"] for n in stock_granja["silos"]}
+            candidatos = [(str(s), p) for s, p in opciones["silos"] if str(s) in libres]
+            if not candidatos:
+                return None
+            silo, pienso = min(candidatos, key=lambda sp: nivel[sp[0]])  # el silo más vacío
+            tope = min(KILOS_MAXIMO_PEDIDO, libres[silo])
+        kilos = stock.redondear_kilos(tope)
+        if kilos < KILOS_MINIMO_PEDIDO:
+            return None
+        candidato = {
+            "Granja": ficha["granja"], "FechaPedido": "", "LoteGranja": cons["lote"],
+            "Lineas": [{"Pienso": pienso, "LineasPienso": [{"Kilos": str(kilos), "Silo": silo}]}],
+            "Observaciones": "",
+        }
+        if not self.validatePedido(candidato).get("ok"):
+            return None
+        return {"granja": ficha["granja"], "pienso": pienso, "kilos": kilos, "silo": silo}
+
     def createPedido(self, pedido):
         """Crea en Brain un pedido ya validado y normalizado (salida de validatePedido)."""
         lines = [
@@ -3591,6 +3669,12 @@ class PedidoPiensoAgent:
             store.record_pedido(resultado, pedido)
         except Exception as exc:
             self.log("dashboard: no se pudo registrar el pedido: %s", exc)
+        # Stock simulado: se apunta la entrega solo después de que Brain acepte el pedido.
+        try:
+            for linea in lines:
+                stock.registrar_entrega(self.brain_api, pedido["Granja"], linea["silo"], linea["kilos"])
+        except Exception as exc:
+            self.log("stock simulado: no se pudo apuntar la entrega: %s", exc)
         return resultado
 
     def should_end_conversation_after_create(self, created_result):

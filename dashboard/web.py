@@ -115,6 +115,25 @@ def crear_blueprint(brain_api_factory, logger=None):
         texto, voz = agente._parte_del_dia()
         return jsonify({"texto": texto, "voz": voz})
 
+    @bp.route("/api/recomendaciones", methods=["GET"])
+    def api_recomendaciones():
+        """Qué hacer hoy en cada granja (crítico, revisar…), con el pedido sugerido ya validado."""
+        from PedidoPienso import recomendaciones
+        from PedidoPienso.PedidoPiensoAgent import PedidoPiensoAgent
+
+        api = brain_api_factory()
+        agente = PedidoPiensoAgent({"user_text": ""}, api, logger)
+        try:
+            hallazgos = recomendaciones.analizar(
+                recomendaciones.reunir(api, log=logger.warning if logger else None), proponer=agente._proponer_pedido
+            )
+        except Exception as exc:
+            if logger:
+                logger.exception("dashboard: recomendaciones")
+            return jsonify({"hallazgos": [], "error": str(exc)}), 502
+        texto, voz = recomendaciones.resumen(hallazgos)
+        return jsonify({"hallazgos": hallazgos, "texto": texto, "voz": voz})
+
     @bp.route("/api/granjas", methods=["GET"])
     def api_granjas():
         try:
