@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pedidos de pienso · panel</title>
+<style>
+  :root {
+    --bg: #f4f5f2; --panel: #ffffff; --ink: #1d2320; --muted: #66706a; --line: #e2e5e0;
+    --accent: #2f7d4f; --accent-soft: #e3f1e8; --warn: #b5651d; --warn-soft: #fbeee0;
+    --track: #eceee9; --shadow: 0 1px 2px rgba(20, 30, 25, .06), 0 4px 16px rgba(20, 30, 25, .05);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121614; --panel: #1b201d; --ink: #e8ece9; --muted: #95a09a; --line: #2b322e;
+      --accent: #5cc086; --accent-soft: #1f3528; --warn: #e3a062; --warn-soft: #3a2a1b;
+      --track: #262c28; --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 18px 28px;
+           border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 18px; margin: 0; letter-spacing: -.01em; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  .live { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  .dot.off { background: var(--warn); }
+  .dot.pulse { animation: pulse 1s ease-out; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(47,125,79,.5); } 100% { box-shadow: 0 0 0 10px rgba(47,125,79,0); } }
+
+  main { padding: 22px 28px 40px; max-width: 1500px; margin: 0 auto; }
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 22px; }
+  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); }
+  .kpi .label { color: var(--muted); font-size: 12.5px; }
+  .kpi .value { font-size: 26px; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .kpi .hint { color: var(--muted); font-size: 12.5px; }
+
+  .cols { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 22px; align-items: start; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; box-shadow: var(--shadow); }
+  .feed { display: flex; flex-direction: column; gap: 12px; }
+  .pedido.nuevo { animation: llega 2.4s ease-out; }
+  @keyframes llega { 0% { transform: translateY(-8px); opacity: 0; border-color: var(--accent); }
+                     15% { transform: none; opacity: 1; } 100% { border-color: var(--line); } }
+  .pedido .top { display: flex; align-items: baseline; gap: 10px; }
+  .pedido .num { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .pedido .granja { font-weight: 600; }
+  .pedido .kg { margin-left: auto; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .meta { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0 10px; }
+  .chip { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--track); color: var(--ink); }
+  .chip.urgente { background: var(--warn-soft); color: var(--warn); font-weight: 600; }
+  .chip.tipo { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+  .stack { display: flex; height: 10px; border-radius: 6px; overflow: hidden; background: var(--track); gap: 2px; }
+  .stack span { display: block; height: 100%; }
+  table.lineas { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13.5px; }
+  table.lineas td { padding: 4px 0; border-top: 1px solid var(--line); }
+  table.lineas td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 7px; vertical-align: 0; }
+
+  .vacio { text-align: center; color: var(--muted); padding: 34px 20px; }
+  .vacio b { color: var(--ink); display: block; margin-bottom: 6px; font-size: 16px; }
+  .vacio q { display: block; margin-top: 10px; font-style: italic; }
+
+  .granjas { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+  .granja .head { display: flex; align-items: baseline; gap: 8px; }
+  .granja .head .nombre { font-weight: 650; }
+  .granja .head .cod { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .granja .head .chip { margin-left: auto; }
+  .granja.con-pedido { border-color: var(--accent); }
+  .sec { margin-top: 12px; }
+  .sec .t { font-size: 12px; color: var(--muted); margin-bottom: 5px; display: flex; justify-content: space-between; }
+
+  .etapas { display: flex; gap: 4px; }
+  .etapas div { flex: 1; text-align: center; font-size: 11.5px; padding: 4px 0; border-radius: 6px;
+                background: var(--track); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .etapas div.hecha { background: var(--accent-soft); color: var(--accent); }
+  .etapas div.actual { background: var(--accent); color: #fff; font-weight: 650; }
+
+  .barra { position: relative; height: 12px; border-radius: 6px; background: var(--track); overflow: visible; }
+  .barra .fill { position: absolute; inset: 0 auto 0 0; border-radius: 6px; background: var(--accent); }
+  .barra .pedido-fill { position: absolute; top: 0; bottom: 0; border-radius: 0 6px 6px 0; opacity: .45; background: var(--accent); }
+  .barra .marca { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink); opacity: .55; }
+  .barra .marca.max { background: var(--warn); opacity: .9; }
+  .leyenda { font-size: 12px; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; }
+
+  .silos { display: grid; gap: 6px; }
+  .silo { display: grid; grid-template-columns: 92px minmax(0, 1fr) 124px; align-items: center; gap: 8px; font-size: 12.5px; }
+  .silo .pienso { color: var(--muted); font-size: 11.5px; margin-left: 4px; }
+  .silo .n { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .silo .barra { height: 9px; }
+  .error { color: var(--warn); font-size: 13px; }
+
+  @media (max-width: 980px) { .cols { grid-template-columns: 1fr; } .kpis { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Pedidos de pienso</h1>
+    <div class="sub">Pedidos creados desde el reloj y estado de las granjas</div>
+  </div>
+  <div class="live"><span id="dot" class="dot"></span><span id="estado">Conectando…</span></div>
+</header>
+
+<main>
+  <section class="kpis">
+    <div class="kpi"><div class="label">Pedidos creados</div><div class="value" id="k-pedidos">–</div><div class="hint">desde este servidor</div></div>
+    <div class="kpi"><div class="label">Kilos pedidos</div><div class="value" id="k-kilos">–</div><div class="hint" id="k-kilos-hint">&nbsp;</div></div>
+    <div class="kpi"><div class="label">Granjas con pedido</div><div class="value" id="k-granjas">–</div><div class="hint" id="k-granjas-hint">&nbsp;</div></div>
+    <div class="kpi"><div class="label">Último pedido</div><div class="value" id="k-ultimo">–</div><div class="hint" id="k-ultimo-hint">&nbsp;</div></div>
+  </section>
+
+  <div class="cols">
+    <section>
+      <h2>Pedidos</h2>
+      <div class="feed" id="feed"></div>
+    </section>
+    <section>
+      <h2>Granjas vigentes</h2>
+      <div class="granjas" id="granjas"><div class="card vacio">Cargando granjas…</div></div>
+    </section>
+  </div>
+</main>
+
+<script>
+const PALETA = ["#2f7d4f", "#3b6fb6", "#c0723a", "#8a5fb0", "#3a9a9a", "#b8476a", "#7a8a2e", "#5d6670"];
+const coloresPienso = {};
+function colorPienso(p) {
+  if (!(p in coloresPienso)) coloresPienso[p] = PALETA[Object.keys(coloresPienso).length % PALETA.length];
+  return coloresPienso[p];
+}
+// Punto de millares siempre (es-ES no agrupa los números de 4 cifras: «5000» frente a «21.000»).
+const fmt = n => (n == null ? "–" : String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, "."));
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fecha = f => (f && f.length === 8 ? `${f.slice(6, 8)}/${f.slice(4, 6)}` : f || "–");
+function haceCuanto(iso) {
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return "ahora mismo";
+  if (s < 3600) return `hace ${Math.floor(s / 60)} min`;
+  if (s < 86400) return `hace ${Math.floor(s / 3600)} h`;
+  return `hace ${Math.floor(s / 86400)} días`;
+}
+
+const BASE = location.pathname.replace(/\/?$/, "/");  // funciona con /dashboard y /dashboard/
+let pedidos = [], granjas = [], vistos = null;
+const nombreGranja = cod => (granjas.find(g => g.granja === cod) || {}).nombre || `Granja ${cod}`;
+
+function pintarKpis() {
+  const kilos = pedidos.reduce((a, p) => a + (p.kilos_totales || 0), 0);
+  const porGranja = {};
+  pedidos.forEach(p => porGranja[p.granja] = (porGranja[p.granja] || 0) + (p.kilos_totales || 0));
+  const top = Object.entries(porGranja).sort((a, b) => b[1] - a[1])[0];
+  document.getElementById("k-pedidos").textContent = pedidos.length;
+  document.getElementById("k-kilos").textContent = pedidos.length ? `${fmt(kilos)} kg` : "–";
+  document.getElementById("k-kilos-hint").textContent = pedidos.length ? `${(kilos / 1000).toLocaleString("es-ES", {maximumFractionDigits: 1})} toneladas` : " ";
+  document.getElementById("k-granjas").textContent = Object.keys(porGranja).length || "–";
+  document.getElementById("k-granjas-hint").textContent = top ? `más pedida: ${nombreGranja(top[0])}` : " ";
+  document.getElementById("k-ultimo").textContent = pedidos.length ? `#${pedidos[0].pedido_id}` : "–";
+  document.getElementById("k-ultimo-hint").textContent = pedidos.length ? `${nombreGranja(pedidos[0].granja)}, ${haceCuanto(pedidos[0].creado)}` : " ";
+}
+
+function tarjetaPedido(p, nuevo) {
+  const total = p.kilos_totales || p.lineas.reduce((a, l) => a + l.kilos, 0) || 1;
+  const stack = p.lineas.map(l =>
+    `<span title="${esc(l.pienso)} · silo ${esc(l.silo)} · ${fmt(l.kilos)} kg" style="width:${(l.kilos / total) * 100}%;background:${colorPienso(l.pienso)}"></span>`).join("");
+  const filas = p.lineas.map(l =>
+    `<tr><td><span class="sw" style="background:${colorPienso(l.pienso)}"></span>${esc(l.pienso)}</td><td>Silo ${esc(l.silo)}</td><td class="n">${fmt(l.kilos)} kg</td></tr>`).join("");
+  const obs = p.observaciones
+    ? `<span class="chip ${/urgente/i.test(p.observaciones) ? "urgente" : ""}">${esc(p.observaciones)}</span>` : "";
+  return `<article class="card pedido${nuevo ? " nuevo" : ""}">
+    <div class="top"><span class="num">#${esc(p.pedido_id)}</span><span class="granja">${esc(nombreGranja(p.granja))}</span>
+      <span class="kg">${fmt(p.kilos_totales)} kg</span></div>
+    <div class="meta"><span>Granja ${esc(p.granja)}</span><span>Lote ${esc(p.lote_granja)}</span>
+      <span>Entrega ${fecha(p.fecha_pedido)}</span><span>${haceCuanto(p.creado)}</span>${obs}</div>
+    <div class="stack">${stack}</div>
+    <table class="lineas">${filas}</table>
+  </article>`;
+}
+
+function pintarPedidos() {
+  const feed = document.getElementById("feed");
+  if (!pedidos.length) {
+    feed.innerHTML = `<div class="card vacio"><b>Aún no hay pedidos</b>Pide uno al reloj y aparecerá aquí al momento.
+      <q>«Quiero hacer un pedido para Los Almendros: cinco mil kilos de CC-21 en el silo uno…»</q></div>`;
+    return;
+  }
+  const ids = new Set(pedidos.map(p => p.pedido_id));
+  const nuevos = vistos ? new Set([...ids].filter(i => !vistos.has(i))) : new Set();
+  vistos = ids;
+  feed.innerHTML = pedidos.map(p => tarjetaPedido(p, nuevos.has(p.pedido_id))).join("");
+}
+
+function ultimoPedidoDe(cod) { return pedidos.find(p => p.granja === cod); }
+
+function tarjetaGranja(g) {
+  const ultimo = ultimoPedidoDe(g.granja);
+  let html = `<article class="card granja${ultimo ? " con-pedido" : ""}">
+    <div class="head"><span class="nombre">${esc(g.nombre)}</span><span class="cod">${esc(g.granja)} · ${esc(g.localidad)}</span>
+      <span class="chip tipo">${g.tipo === "MADRES" ? "Madres" : "Engorde"}</span></div>`;
+  if (g.error) return html + `<div class="sec error">No se pudieron leer sus datos.</div></article>`;
+
+  const lote = g.lotes[0];
+  html += `<div class="meta" style="margin-bottom:0">${
+    lote ? `<span>Lote ${esc(lote.lote)}</span><span>${fmt(lote.animales)} animales</span><span>${lote.dias ?? "–"} días</span>`
+         : `<span class="error">Sin lote activo</span>`}${g.lotes.length > 1 ? `<span class="chip">${g.lotes.length} lotes activos</span>` : ""}</div>`;
+
+  if (g.tipo === "ENGORDE" && g.etapas.length) {
+    const act = g.etapas.find(e => e.etapa === g.etapa_actual) || g.etapas[0];
+    const tope = Math.max(act.maximo || 0, act.real || 0, 1);
+    const pedidoEtapa = ultimo ? ultimo.lineas.filter(l => act.piensos.includes(l.pienso)).reduce((a, l) => a + l.kilos, 0) : 0;
+    const pct = act.prevista ? Math.round((act.real / act.prevista) * 100) : 0;
+    html += `<div class="sec"><div class="t"><span>Etapa ${act.etapa} · ${esc(act.piensos.join(", "))}</span><span>${pct} % de lo previsto</span></div>
+      <div class="etapas">${g.etapas.map(e =>
+        `<div class="${e.etapa === act.etapa ? "actual" : e.etapa < act.etapa ? "hecha" : ""}">E${e.etapa}</div>`).join("")}</div></div>
+      <div class="sec"><div class="barra">
+        <div class="fill" style="width:${(act.real / tope) * 100}%"></div>
+        ${pedidoEtapa ? `<div class="pedido-fill" style="left:${(act.real / tope) * 100}%;width:${Math.min(pedidoEtapa, tope - act.real) / tope * 100}%"></div>` : ""}
+        <div class="marca" style="left:${(act.minimo / tope) * 100}%" title="mínimo para pasar de etapa"></div>
+        <div class="marca max" style="left:calc(${(act.maximo / tope) * 100}% - 2px)" title="máximo de la etapa"></div>
+      </div>
+      <div class="leyenda">${fmt(act.real)} kg consumidos · mín. ${fmt(act.minimo)} · máx. ${fmt(act.maximo)}${
+        pedidoEtapa ? ` · <b>+${fmt(pedidoEtapa)} kg en el último pedido</b>` : ""}</div></div>`;
+  }
+
+  if (g.silos.length) {
+    const enSilo = {};
+    if (ultimo) ultimo.lineas.forEach(l => enSilo[l.silo] = (enSilo[l.silo] || 0) + l.kilos);
+    html += `<div class="sec"><div class="t"><span>Silos</span><span>${ultimo ? `último pedido #${esc(ultimo.pedido_id)}` : "capacidad"}</span></div><div class="silos">${
+      g.silos.map(s => {
+        const kg = enSilo[s.silo] || 0;
+        return `<div class="silo"><span>Silo ${esc(s.silo)}${s.pienso ? `<span class="pienso">${esc(s.pienso)}</span>` : ""}</span>
+          <div class="barra"><div class="fill" style="width:${s.capacidad ? Math.min(kg / s.capacidad, 1) * 100 : 0}%"></div></div>
+          <span class="n">${kg ? `${fmt(kg)} / ` : ""}${fmt(s.capacidad)} kg</span></div>`;
+      }).join("")}</div></div>`;
+  }
+  return html + `</article>`;
+}
+
+function pintarGranjas() {
+  const cont = document.getElementById("granjas");
+  if (!granjas.length) { cont.innerHTML = `<div class="card vacio">No hay granjas que mostrar.</div>`; return; }
+  const conPedido = new Set(pedidos.map(p => p.granja));
+  const orden = [...granjas].sort((a, b) => (conPedido.has(b.granja) - conPedido.has(a.granja)) || a.granja.localeCompare(b.granja));
+  cont.innerHTML = orden.map(tarjetaGranja).join("");
+}
+
+function marcar(ok, texto) {
+  const dot = document.getElementById("dot");
+  dot.className = "dot" + (ok ? " pulse" : " off");
+  document.getElementById("estado").textContent = texto;
+}
+
+async function cargarPedidos() {
+  try {
+    const r = await fetch(BASE + "api/pedidos");
+    const nuevos = (await r.json()).pedidos;
+    const cambio = JSON.stringify(nuevos.map(p => p.pedido_id)) !== JSON.stringify(pedidos.map(p => p.pedido_id));
+    pedidos = nuevos;
+    pintarKpis();
+    if (cambio || vistos === null) { pintarPedidos(); if (granjas.length) pintarGranjas(); }
+    marcar(true, `En directo · ${new Date().toLocaleTimeString("es-ES")}`);
+  } catch (e) { marcar(false, "Sin conexión con el servidor"); }
+}
+
+async function cargarGranjas() {
+  try {
+    const r = await fetch(BASE + "api/granjas");
+    granjas = (await r.json()).granjas || [];
+    pintarGranjas(); pintarKpis(); pintarPedidos();
+  } catch (e) { document.getElementById("granjas").innerHTML = `<div class="card vacio error">No se pudieron cargar las granjas.</div>`; }
+}
+
+cargarGranjas();
+cargarPedidos();
+setInterval(cargarPedidos, 3000);
+setInterval(cargarGranjas, 60000);
+setInterval(pintarKpis, 30000);
+</script>
+</body>
+</html>

@@ -19,3 +19,6 @@ compile_stderr_bg.txt
 Thumbs.db
 .DS_Store
 .venv/
+
+# Dashboard: pedidos registrados en local
+dashboard/data/
