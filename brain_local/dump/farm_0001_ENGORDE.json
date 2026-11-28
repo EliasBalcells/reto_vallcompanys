@@ -1,0 +1,10 @@
+{
+  "device_id": "raton13",
+  "farm": {
+    "Granja": "0001",
+    "Localidad": "LLEIDA",
+    "Nombre": "Los Almendros",
+    "TipoGranja": "ENGORDE",
+    "Vigente": true
+  }
+}

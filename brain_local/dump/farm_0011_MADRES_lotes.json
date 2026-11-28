@@ -1,0 +1,28 @@
+{
+  "count": 3,
+  "device_id": "raton13",
+  "granja": "0011",
+  "lots": [
+    {
+      "Cantidad": 560,
+      "Estado": false,
+      "FechaEntrada": "2025-02-11T00:00:00",
+      "Granja": "0011",
+      "Lote": "01"
+    },
+    {
+      "Cantidad": 600,
+      "Estado": false,
+      "FechaEntrada": "2025-10-01T00:00:00",
+      "Granja": "0011",
+      "Lote": "02"
+    },
+    {
+      "Cantidad": 625,
+      "Estado": true,
+      "FechaEntrada": "2026-06-21T00:00:00",
+      "Granja": "0011",
+      "Lote": "03"
+    }
+  ]
+}

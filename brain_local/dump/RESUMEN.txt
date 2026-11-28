@@ -1,0 +1,70 @@
+Volcado de solo lectura del Brain de Vall Companys
+Fecha (Europe/Madrid): 2026-11-28 17:54:37 
+Base URL: https://informaticaia.vallcompanys.es
+DEVICE_ID: raton13
+Autenticacion: cabeceras X-Brain-Participant-Token, X-Brain-Register-Token y X-Device-Id (valores no incluidos).
+No se ha llamado a ningun POST (ni register_endpoint, ni create_pedido, ni reminders).
+
+Granjas en GET /participant_api/farms?vigente_only=0: 12
+Tipos: {'ENGORDE': 8, 'MADRES': 4}
+
+Archivos:
+----------
+- farms_todas.json: GET /participant_api/farms?vigente_only=0, device_id=raton13  -> 200
+- farms_vigentes.json: GET /participant_api/farms?vigente_only=1, device_id=raton13  -> 200
+- piensos.json: GET /participant_api/piensos?device_id=raton13  -> 200
+- reminders_abiertos.json: GET /participant_api/reminders?include_closed=0, limit=100, device_id=raton13  -> 200
+- reminders_todos.json: GET /participant_api/reminders?include_closed=1, limit=100, device_id=raton13  -> 200
+- pedidos.json: GET /participant_api/pedidos?device_id=raton13  -> 405
+- pedidos_limit10.json: GET /participant_api/pedidos?limit=10, device_id=raton13  -> 405
+- farm_0001_ENGORDE.json: GET /participant_api/farms/0001?device_id=raton13  -> 200
+- farm_0001_ENGORDE_lotes.json: GET /participant_api/farms/0001/lotes?device_id=raton13  -> 200
+- farm_0001_ENGORDE_silos.json: GET /participant_api/farms/0001/silos?device_id=raton13  -> 200
+- farm_0001_ENGORDE_programa.json: GET /participant_api/farms/0001/programa?device_id=raton13  -> 200
+- farm_0002_ENGORDE.json: GET /participant_api/farms/0002?device_id=raton13  -> 200
+- farm_0002_ENGORDE_lotes.json: GET /participant_api/farms/0002/lotes?device_id=raton13  -> 200
+- farm_0002_ENGORDE_silos.json: GET /participant_api/farms/0002/silos?device_id=raton13  -> 200
+- farm_0002_ENGORDE_programa.json: GET /participant_api/farms/0002/programa?device_id=raton13  -> 200
+- farm_0003_MADRES.json: GET /participant_api/farms/0003?device_id=raton13  -> 200
+- farm_0003_MADRES_lotes.json: GET /participant_api/farms/0003/lotes?device_id=raton13  -> 200
+- farm_0003_MADRES_silos.json: GET /participant_api/farms/0003/silos?device_id=raton13  -> 200
+- farm_0003_MADRES_programa.json: GET /participant_api/farms/0003/programa?device_id=raton13  -> 200
+- farm_0004_ENGORDE.json: GET /participant_api/farms/0004?device_id=raton13  -> 200
+- farm_0004_ENGORDE_lotes.json: GET /participant_api/farms/0004/lotes?device_id=raton13  -> 200
+- farm_0004_ENGORDE_silos.json: GET /participant_api/farms/0004/silos?device_id=raton13  -> 200
+- farm_0004_ENGORDE_programa.json: GET /participant_api/farms/0004/programa?device_id=raton13  -> 200
+- farm_0005_ENGORDE.json: GET /participant_api/farms/0005?device_id=raton13  -> 200
+- farm_0005_ENGORDE_lotes.json: GET /participant_api/farms/0005/lotes?device_id=raton13  -> 200
+- farm_0005_ENGORDE_silos.json: GET /participant_api/farms/0005/silos?device_id=raton13  -> 200
+- farm_0005_ENGORDE_programa.json: GET /participant_api/farms/0005/programa?device_id=raton13  -> 200
+- farm_0006_MADRES.json: GET /participant_api/farms/0006?device_id=raton13  -> 200
+- farm_0006_MADRES_lotes.json: GET /participant_api/farms/0006/lotes?device_id=raton13  -> 200
+- farm_0006_MADRES_silos.json: GET /participant_api/farms/0006/silos?device_id=raton13  -> 200
+- farm_0006_MADRES_programa.json: GET /participant_api/farms/0006/programa?device_id=raton13  -> 200
+- farm_0007_ENGORDE.json: GET /participant_api/farms/0007?device_id=raton13  -> 200
+- farm_0007_ENGORDE_lotes.json: GET /participant_api/farms/0007/lotes?device_id=raton13  -> 200
+- farm_0007_ENGORDE_silos.json: GET /participant_api/farms/0007/silos?device_id=raton13  -> 200
+- farm_0007_ENGORDE_programa.json: GET /participant_api/farms/0007/programa?device_id=raton13  -> 200
+- farm_0008_MADRES.json: GET /participant_api/farms/0008?device_id=raton13  -> 200
+- farm_0008_MADRES_lotes.json: GET /participant_api/farms/0008/lotes?device_id=raton13  -> 200
+- farm_0008_MADRES_silos.json: GET /participant_api/farms/0008/silos?device_id=raton13  -> 200
+- farm_0008_MADRES_programa.json: GET /participant_api/farms/0008/programa?device_id=raton13  -> 200
+- farm_0009_ENGORDE.json: GET /participant_api/farms/0009?device_id=raton13  -> 200
+- farm_0009_ENGORDE_lotes.json: GET /participant_api/farms/0009/lotes?device_id=raton13  -> 200
+- farm_0009_ENGORDE_silos.json: GET /participant_api/farms/0009/silos?device_id=raton13  -> 200
+- farm_0009_ENGORDE_programa.json: GET /participant_api/farms/0009/programa?device_id=raton13  -> 200
+- farm_0010_ENGORDE.json: GET /participant_api/farms/0010?device_id=raton13  -> 200
+- farm_0010_ENGORDE_lotes.json: GET /participant_api/farms/0010/lotes?device_id=raton13  -> 200
+- farm_0010_ENGORDE_silos.json: GET /participant_api/farms/0010/silos?device_id=raton13  -> 200
+- farm_0010_ENGORDE_programa.json: GET /participant_api/farms/0010/programa?device_id=raton13  -> 200
+- farm_0011_MADRES.json: GET /participant_api/farms/0011?device_id=raton13  -> 200
+- farm_0011_MADRES_lotes.json: GET /participant_api/farms/0011/lotes?device_id=raton13  -> 200
+- farm_0011_MADRES_silos.json: GET /participant_api/farms/0011/silos?device_id=raton13  -> 200
+- farm_0011_MADRES_programa.json: GET /participant_api/farms/0011/programa?device_id=raton13  -> 200
+- farm_0012_ENGORDE.json: GET /participant_api/farms/0012?device_id=raton13  -> 200
+- farm_0012_ENGORDE_lotes.json: GET /participant_api/farms/0012/lotes?device_id=raton13  -> 200
+- farm_0012_ENGORDE_silos.json: GET /participant_api/farms/0012/silos?device_id=raton13  -> 200
+- farm_0012_ENGORDE_programa.json: GET /participant_api/farms/0012/programa?device_id=raton13  -> 200
+
+Los JSON 200 contienen el cuerpo crudo de la API, con indentacion.
+Si un endpoint no devolvio JSON 200, el archivo incluye status, error y el cuerpo recibido.

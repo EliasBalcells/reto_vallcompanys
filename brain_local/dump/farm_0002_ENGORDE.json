@@ -1,0 +1,10 @@
+{
+  "device_id": "raton13",
+  "farm": {
+    "Granja": "0002",
+    "Localidad": "ZARAGOZA",
+    "Nombre": "El Robledal",
+    "TipoGranja": "ENGORDE",
+    "Vigente": true
+  }
+}

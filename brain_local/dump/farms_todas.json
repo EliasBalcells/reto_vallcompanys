@@ -1,0 +1,90 @@
+{
+  "count": 12,
+  "device_id": "raton13",
+  "farms": [
+    {
+      "Granja": "0001",
+      "Localidad": "LLEIDA",
+      "Nombre": "Los Almendros",
+      "TipoGranja": "ENGORDE",
+      "Vigente": true
+    },
+    {
+      "Granja": "0002",
+      "Localidad": "ZARAGOZA",
+      "Nombre": "El Robledal",
+      "TipoGranja": "ENGORDE",
+      "Vigente": true
+    },
+    {
+      "Granja": "0003",
+      "Localidad": "GIRONA",
+      "Nombre": "Can Rovira",
+      "TipoGranja": "MADRES",
+      "Vigente": true
+    },
+    {
+      "Granja": "0004",
+      "Localidad": "VALENCIA",
+      "Nombre": "La Pradera",
+      "TipoGranja": "ENGORDE",
+      "Vigente": true
+    },
+    {
+      "Granja": "0005",
+      "Localidad": "SEGOVIA",
+      "Nombre": "El Encinar",
+      "TipoGranja": "ENGORDE",
+      "Vigente": true
+    },
+    {
+      "Granja": "0006",
+      "Localidad": "TARRAGONA",
+      "Nombre": "Mas del Sol",
+      "TipoGranja": "MADRES",
+      "Vigente": true
+    },
+    {
+      "Granja": "0007",
+      "Localidad": "TOLEDO",
+      "Nombre": "La Dehesilla",
+      "TipoGranja": "ENGORDE",
+      "Vigente": false
+    },
+    {
+      "Granja": "0008",
+      "Localidad": "BARCELONA",
+      "Nombre": "Can Ferrer",
+      "TipoGranja": "MADRES",
+      "Vigente": true
+    },
+    {
+      "Granja": "0009",
+      "Localidad": "HUESCA",
+      "Nombre": "Los Olivos",
+      "TipoGranja": "ENGORDE",
+      "Vigente": true
+    },
+    {
+      "Granja": "0010",
+      "Localidad": "NAVARRA",
+      "Nombre": "El Pinar",
+      "TipoGranja": "ENGORDE",
+      "Vigente": false
+    },
+    {
+      "Granja": "0011",
+      "Localidad": "CASTELLON",
+      "Nombre": "Masia La Font",
+      "TipoGranja": "MADRES",
+      "Vigente": true
+    },
+    {
+      "Granja": "0012",
+      "Localidad": "TERUEL",
+      "Nombre": "Valle Verde",
+      "TipoGranja": "ENGORDE",
+      "Vigente": false
+    }
+  ]
+}

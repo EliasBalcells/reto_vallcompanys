@@ -1,0 +1,56 @@
+{
+  "device_id": "raton13",
+  "granja": "0009",
+  "program": {
+    "farm": {
+      "Granja": "0009",
+      "Localidad": "HUESCA",
+      "Nombre": "Los Olivos",
+      "TipoGranja": "ENGORDE",
+      "Vigente": true
+    },
+    "program_type": "ENGORDE",
+    "rows": [
+      {
+        "Descripcion": "Crecimiento medicado",
+        "Desvio": 25.0,
+        "DesvioInf": 25.0,
+        "Etapa": "1",
+        "Granja": "0009",
+        "Pienso": "CL-02",
+        "Prevista": 6000.0,
+        "Real": 5950.0
+      },
+      {
+        "Descripcion": "Prestarter engorde",
+        "Desvio": 25.0,
+        "DesvioInf": 25.0,
+        "Etapa": "2",
+        "Granja": "0009",
+        "Pienso": "CC-21",
+        "Prevista": 13500.0,
+        "Real": 13400.0
+      },
+      {
+        "Descripcion": "Crecimiento engorde",
+        "Desvio": 40.0,
+        "DesvioInf": 25.0,
+        "Etapa": "3",
+        "Granja": "0009",
+        "Pienso": "CC-31",
+        "Prevista": 25000.0,
+        "Real": 33000.0
+      },
+      {
+        "Descripcion": "Acabado engorde",
+        "Desvio": 50.0,
+        "DesvioInf": 25.0,
+        "Etapa": "4",
+        "Granja": "0009",
+        "Pienso": "CC-41",
+        "Prevista": 34000.0,
+        "Real": 0.0
+      }
+    ]
+  }
+}
