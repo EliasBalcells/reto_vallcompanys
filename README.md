@@ -132,12 +132,13 @@ Dentro de PedidoPienso, sin tocar el pedido en curso:
 
 ## Recomendaciones y avisos (funcionalidad adicional)
 
-Dentro de PedidoPienso: el reloj dice qué granja necesita qué, de más a menos urgente. Solo sugiere, nunca crea nada.
+Dentro de PedidoPienso, tres consultas sobre las mismas granjas. Solo informan y sugieren: nunca crean nada.
 
 | Di al reloj | Responde |
 |---|---|
-| «¿Qué me recomiendas hoy?» / «¿Hay algún aviso?» / «¿Qué debería pedir?» | «Can Rovira (crítico): stock para unos 3 días. Sugiero pedir 11.000 kg de CM-40 al silo 3. El Encinar (revisar): …» |
-| «¿Hay que pedir en Los Almendros?» | El detalle de esa granja, con el tiempo si hay alerta |
+| «¿Qué avisos hay?» | Las granjas por nivel y el motivo: «1 crítica: Can Rovira (stock para unos 3 días). 3 a revisar: El Encinar (…); … 1 puede avanzar: Los Olivos (etapa 3 completada). Sin lote activo: La Pradera.» |
+| «¿Qué aviso hay en Can Rovira?» | El detalle de esa granja: nivel, todos los motivos y el tiempo |
+| «¿Qué me recomiendas?» | Qué hacer, por orden: «1. Can Rovira: pide 11.000 kg de CM-40 al silo 3. 2. El Encinar: …». «¿Qué hago en Los Almendros?» da solo esa granja |
 
 | Nivel | Cuándo |
 |---|---|
@@ -150,7 +151,7 @@ Dentro de PedidoPienso: el reloj dice qué granja necesita qué, de más a menos
 - Lo decide el código (`PedidoPienso/recomendaciones.py`); el LLM solo interpreta la pregunta. El pedido sugerido pasa por `validatePedido`, así que cumple las mismas reglas que uno dictado.
 - **Stock simulado** (`PedidoPienso/stock.py`): Brain no da el nivel de los silos, así que se inventa en la base local (`brain_local`). Cada silo arranca con un nivel repetible y baja cada día según los animales vivos (2,4 kg por animal de engorde, 3,0 de madres). Las respuestas lo dicen: «Stock simulado».
 - **Escritura doble:** al crear un pedido, primero se crea en Brain y solo si Brain lo acepta se apunta la entrega en el stock local. Si falla lo local, el pedido ya está creado y solo queda un aviso en el log.
-- Panel: `/dashboard/api/recomendaciones`.
+- Panel: `/dashboard/api/recomendaciones` (hallazgos, `avisos` y `texto` con las recomendaciones).
 
 ## Panel web de pedidos
 
