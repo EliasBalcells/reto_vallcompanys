@@ -33,7 +33,7 @@ Principio de diseño: **el LLM solo interpreta lo que dice el usuario; el códig
 - Opcionales: división de pedidos de más de 27.000 kg, fecha de entrega con corte a las 13:00, piensos secundarios por etapa, mensaje informativo de la granja, sugerencias al rechazar y consultas informativas (granjas, silos, piensos y programas).
 
 **Reloj** ([`watch_chatbot/`](watch_chatbot), resumen en [RESUM_INTERFICIE.md](watch_chatbot/RESUM_INTERFICIE.md))
-- Interfaz «Nit»: inicio con la marca, menú, pantalla de grabación con cronómetro, «Pensando» animado y alarma a pantalla completa.
+- Interfaz «Nit azul» con los colores de Vall Companys: inicio con el logo, menú, grabación con cronómetro y barras que reaccionan a la voz, «Pensando» animado y alarma a pantalla completa.
 - Solo se toca `watch_ui.cpp` (más los cambios permitidos por la guía).
 
 ## Puesta en marcha
@@ -115,5 +115,4 @@ Las granjas dependen del reloj (`python scripts/prova_agent.py farms`).
 
 ## Limitaciones conocidas
 
-- El firmware del reloj ocupa el 95 % del espacio de programa, sin margen para funciones grandes.
-- El logo de la pantalla de inicio es el nombre en texto, a la espera del logo oficial.
+- El firmware del reloj ocupa el 96 % del espacio de programa (la plantilla original ya ocupaba el 95 %), con poco margen para funciones grandes.

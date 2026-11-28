@@ -1,4 +1,5 @@
 #include "watch_app.h"
+#include "watch_logo.h"
 
 // Home screen is shown at boot and after a while without chat activity.
 static const uint32_t HOME_IDLE_MS = 90000;
@@ -16,50 +17,56 @@ static bool homeScreenWanted() {
   return chatHistoryCount == 0 || !chatRecentlyActive;
 }
 
-// Palette: warm black ground, bone ink, one signal-orange accent. Flat fills
-// only; surfaces are told apart by a small step in tone, not by lines.
+// Palette from the Vall Companys brand (logo and website): corporate blue
+// #00406E, light blue #93B3D4 and bright blue #1B78E2, on a near-black navy
+// ground. Flat fills only; surfaces are told apart by a step in tone.
 uint16_t uiColorBackground() {
-  return gfx->color565(14, 15, 12);
+  return gfx->color565(6, 18, 28);
 }
 
 uint16_t uiColorHeader() {
-  return gfx->color565(14, 15, 12);
+  return gfx->color565(6, 18, 28);
 }
 
 uint16_t uiColorPanel() {
-  return gfx->color565(29, 30, 26);
+  return gfx->color565(11, 34, 52);
 }
 
 uint16_t uiColorUserBubble() {
-  return gfx->color565(244, 241, 234);
+  return gfx->color565(147, 179, 212);
 }
 
 uint16_t uiColorReplyBubble() {
-  return gfx->color565(40, 41, 35);
+  return gfx->color565(14, 42, 64);
 }
 
 uint16_t uiColorBubbleShadow() {
-  return gfx->color565(14, 15, 12);
+  return gfx->color565(6, 18, 28);
 }
 
 uint16_t uiColorAccentBlue() {
-  return gfx->color565(255, 90, 31);
+  return gfx->color565(27, 120, 226);
 }
 
 uint16_t uiColorAccentPink() {
-  return gfx->color565(255, 90, 31);
+  return gfx->color565(27, 120, 226);
 }
 
 uint16_t uiColorMutedText() {
-  return gfx->color565(179, 175, 163);
+  return gfx->color565(147, 179, 212);
 }
 
 uint16_t uiColorInk() {
-  return gfx->color565(244, 241, 234);
+  return gfx->color565(255, 255, 255);
 }
 
+// Text on the light-blue surfaces (user bubble, secondary tile).
 uint16_t uiColorOnInk() {
-  return gfx->color565(14, 15, 12);
+  return gfx->color565(6, 18, 28);
+}
+
+uint16_t uiColorBrand() {
+  return gfx->color565(0, 64, 110);
 }
 
 void drawChatBackdrop() {
@@ -514,7 +521,8 @@ void drawBatteryIndicator() {
   gfx->fillRoundRect(x, y, BATTERY_WIDGET_WIDTH, BATTERY_WIDGET_HEIGHT, 12, widgetColor);
   gfx->drawRoundRect(x, y, BATTERY_WIDGET_WIDTH, BATTERY_WIDGET_HEIGHT, 12, widgetColor);
 
-  String batteryLabel = "--%";
+  // No internal battery (powered over USB): say so instead of an unexplained "--%".
+  String batteryLabel = batteryUsbPresent ? "USB" : "--%";
   if (batteryPercent >= 0) {
     batteryLabel = String(batteryPercent) + "%";
   }
@@ -532,12 +540,12 @@ void drawBatteryIndicator() {
       color = RGB565_GREEN;
     }
   } else if (batteryUsbPresent) {
-    color = RGB565_CYAN;
+    color = uiColorMutedText();
   }
 
   const uint16_t outlineColor = uiColorMutedText();
   const int iconX = x + 4;
-  const int iconY = y + 4;
+  const int iconY = y + 5;
   const int iconW = 32;
   const int iconH = 14;
   const int capW = 4;
@@ -573,7 +581,7 @@ void drawBatteryIndicator() {
   gfx->getTextBounds(batteryLabel, 0, 0, &x1, &y1, &w, &h);
 
   const int textX = iconX + iconW + capW + 8;
-  const int textY = y + 16;
+  const int textY = y + 5;  // text is 14 px tall: centered in the 24 px pill
 
   gfx->setCursor(textX, textY);
   gfx->print(batteryLabel);
@@ -728,54 +736,87 @@ int splitTextIntoLines(const String& msg, String lines[], int maxLines, int maxC
   return lineCount;
 }
 
-static void drawSplashBar(int percent, uint16_t color) {
-  const int x = 32;
-  const int y = 290;
-  const int width = gfx->width() - 64;
-  gfx->fillRect(x, y, width, 10, uiColorPanel());
-  gfx->fillRect(x, y, (width * percent) / 100, 10, color);
+static uint16_t splashBlue() {
+  return gfx->color565(LOGO_BACKGROUND_RGB[0], LOGO_BACKGROUND_RGB[1], LOGO_BACKGROUND_RGB[2]);
 }
 
-// Brand splash: the name fills the screen, the bar under it shows progress.
+// The logo is stored as 4 levels between the brand blue and white. The AMOLED
+// only takes drawing windows aligned to even coordinates, so it is sent in
+// blocks of 6 rows (never single rows) starting at an even x and y.
+static const int LOGO_CHUNK_ROWS = 6;
+static_assert((LOGO_HEIGHT % LOGO_CHUNK_ROWS) == 0, "logo height must be a multiple of 6");
+static_assert((LOGO_WIDTH % 2) == 0, "logo width must be even");
+
+static void drawLogo(int x, int y) {
+  uint16_t palette[4];
+  for (int level = 0; level < 4; level++) {
+    palette[level] = gfx->color565(
+      LOGO_BACKGROUND_RGB[0] + (((255 - LOGO_BACKGROUND_RGB[0]) * level) / 3),
+      LOGO_BACKGROUND_RGB[1] + (((255 - LOGO_BACKGROUND_RGB[1]) * level) / 3),
+      LOGO_BACKGROUND_RGB[2] + (((255 - LOGO_BACKGROUND_RGB[2]) * level) / 3)
+    );
+  }
+
+  const int evenX = x & ~1;
+  const int evenY = y & ~1;
+  const uint8_t *cursor = LOGO_RLE;  // run-length coded: level (2 bits) + length - 1 (6 bits)
+  uint16_t chunk[LOGO_WIDTH * LOGO_CHUNK_ROWS];
+  for (int top = 0; top < LOGO_HEIGHT; top += LOGO_CHUNK_ROWS) {
+    for (int row = 0; row < LOGO_CHUNK_ROWS; row++) {
+      int column = 0;
+      while (column < LOGO_WIDTH) {
+        const uint8_t code = pgm_read_byte(cursor++);
+        const uint16_t color = palette[code >> 6];
+        int run = (code & 0x3F) + 1;
+        while (run-- > 0 && column < LOGO_WIDTH) {
+          chunk[(row * LOGO_WIDTH) + column] = color;
+          column++;
+        }
+      }
+    }
+    gfx->draw16bitRGBBitmap(evenX, evenY + top, chunk, LOGO_WIDTH, LOGO_CHUNK_ROWS);
+  }
+}
+
+static const int SPLASH_LOGO_Y = 36;  // even: see drawLogo
+static const int SPLASH_BAR_Y = 392;
+
+static void drawSplashBar(int percent, uint16_t color) {
+  const int x = (gfx->width() - LOGO_WIDTH) / 2;
+  gfx->fillRect(x, SPLASH_BAR_Y, LOGO_WIDTH, 10, gfx->color565(0, 38, 70));
+  gfx->fillRect(x, SPLASH_BAR_Y, (LOGO_WIDTH * percent) / 100, 10, color);
+}
+
+// Brand splash: the company logo, a progress bar under it and the status.
 static void drawSplashScreen(const String& status, uint16_t statusColor, int percent, uint16_t barColor) {
-  gfx->fillScreen(uiColorBackground());
-  gfx->fillRect(40, 40, 20, 20, uiColorAccentBlue());
-  useSizedTextStyle(uiColorMutedText(), uiColorBackground(), 2);
-  gfx->setCursor(74, 43);
-  printUiText("Asistente de granja");
-
-  useSizedTextStyle(uiColorInk(), uiColorBackground(), 14);
-  gfx->setCursor(28, 92);
-  printUiText("Vall");
-  useSizedTextStyle(uiColorInk(), uiColorBackground(), 7);
-  gfx->setCursor(32, 206);
-  printUiText("Companys");
-
+  gfx->fillScreen(splashBlue());
+  drawLogo((gfx->width() - LOGO_WIDTH) / 2, SPLASH_LOGO_Y);
   drawSplashBar(percent, barColor);
-  useSizedTextStyle(statusColor, uiColorBackground(), 3);
-  gfx->setCursor(32, 330);
+
+  useSizedTextStyle(statusColor, splashBlue(), 2);
+  gfx->setCursor((gfx->width() - (utf8VisibleLength(status) * 12)) / 2, SPLASH_BAR_Y + 26);
   printUiText(status);
 }
 
 void showMessage(const String& msg, uint16_t color, int textSize) {
   if (msg == "Iniciando") {
-    drawSplashScreen("Iniciando", uiColorInk(), 0, uiColorAccentBlue());
-    for (int percent = 10; percent <= 100; percent += 10) {
-      drawSplashBar(percent, uiColorAccentBlue());
-      delay(50);
+    drawSplashScreen("Iniciando", RGB565_WHITE, 0, RGB565_WHITE);
+    for (int percent = 5; percent <= 100; percent += 5) {
+      drawSplashBar(percent, RGB565_WHITE);
+      delay(60);  // ~1.2 s so the logo can be seen; the firmware adds 1 s more
     }
     return;
   }
   if (msg == "Conectando WiFi") {
-    drawSplashScreen("Conectando WiFi", uiColorInk(), 55, uiColorAccentBlue());
+    drawSplashScreen("Conectando WiFi", RGB565_WHITE, 55, RGB565_WHITE);
     return;
   }
   if (msg == "WiFi OK") {
-    drawSplashScreen("WiFi OK", uiColorInk(), 100, uiColorAccentBlue());
+    drawSplashScreen("WiFi OK", RGB565_WHITE, 100, RGB565_WHITE);
     return;
   }
   if (msg == "Error WiFi") {
-    drawSplashScreen("Error WiFi", RGB565_RED, 55, RGB565_RED);
+    drawSplashScreen("Error WiFi", RGB565_YELLOW, 55, RGB565_YELLOW);
     return;
   }
 
@@ -1068,7 +1109,7 @@ void scrollChatBy(int delta) {
     } else {
       lastExitHintMs = millis();
       markChatActivity();
-      setStatusMessage("Arriba otra vez: men\xC3\xBA", RGB565_YELLOW);
+      setStatusMessage("Arriba otra vez: men\xC3\xBA", RGB565_WHITE);
     }
     return;
   }
@@ -1103,6 +1144,9 @@ void drawStatusBar() {
   if (status.length() == 0) {
     status = currentSpainTimeText();
     textColor = uiColorMutedText();
+  } else if (textColor != RGB565_RED) {
+    // Other callers pass yellow/green/cyan: map them to the brand blues (red = error).
+    textColor = (textColor == RGB565_WHITE) ? uiColorInk() : uiColorMutedText();
   }
   const int barHeight = 30;
   const int y = gfx->height() - barHeight - 12;
@@ -1128,7 +1172,8 @@ void drawReminderOverlay() {
   // The alarm owns the whole screen: one flat colour, readable at arm's length.
   const int margin = 24;
   const uint16_t field = uiColorAccentBlue();
-  const uint16_t ink = uiColorOnInk();
+  const uint16_t ink = uiColorInk();
+  const uint16_t footerFill = uiColorBackground();
   const int footerHeight = 78;
   const int maxTextLines = 5;
   const int maxCharsPerLine = 20;
@@ -1172,8 +1217,8 @@ void drawReminderOverlay() {
   }
 
   const int footerY = gfx->height() - footerHeight;
-  gfx->fillRect(0, footerY, gfx->width(), footerHeight, ink);
-  useSizedTextStyle(field, ink, 3);
+  gfx->fillRect(0, footerY, gfx->width(), footerHeight, footerFill);
+  useSizedTextStyle(ink, footerFill, 3);
   const String closeLabel = "PWR  cerrar";
   gfx->setCursor((gfx->width() - (utf8VisibleLength(closeLabel) * 18)) / 2, footerY + 28);
   printUiText(closeLabel);
@@ -1187,9 +1232,122 @@ static void drawRecordingTimer(int seconds) {
   printUiText(text);
 }
 
-static void drawThinkingDots(int activeDot) {
-  for (int i = 0; i < 3; i++) {
-    gfx->fillRect(24 + (i * 40), 190, 24, 24, i == activeDot ? uiColorAccentBlue() : uiColorReplyBubble());
+// Live voice level: 15 bars, newest on the right, fed from the audio chunk the
+// firmware just read (read-only: watch_audio.cpp is not touched). All sizes and
+// positions are even, as the AMOLED requires.
+static const int VOICE_BARS = 15;
+static const int VOICE_X = 26;
+static const int VOICE_Y = 240;
+static const int VOICE_W = 16;
+static const int VOICE_STEP = 24;
+static const int VOICE_H = 120;
+static const int VOICE_MAX_PX = 112;
+static uint8_t voiceLevels[VOICE_BARS];
+static uint16_t voiceRunningPeak = 0;
+static uint32_t lastVoiceBarMs = 0;
+static size_t lastVoicePcmBytes = 0;
+static bool recordingMarkOn = true;
+
+static void drawVoiceBar(int index) {
+  const int height = 8 + voiceLevels[index];
+  const int x = VOICE_X + (index * VOICE_STEP);
+  gfx->fillRect(x, VOICE_Y, VOICE_W, VOICE_H - height, uiColorBackground());
+  gfx->fillRect(x, VOICE_Y + VOICE_H - height, VOICE_W, height, uiColorAccentBlue());
+}
+
+static void drawVoiceBars() {
+  for (int i = 0; i < VOICE_BARS; i++) {
+    drawVoiceBar(i);
+  }
+}
+
+static void resetVoiceBars() {
+  for (int i = 0; i < VOICE_BARS; i++) {
+    voiceLevels[i] = 0;
+  }
+  voiceRunningPeak = 0;
+  lastVoiceBarMs = millis();
+  lastVoicePcmBytes = recordedPcmBytes;
+  recordingMarkOn = true;
+}
+
+// Loudest sample of the chunk the audio code read last (16-bit little endian).
+static uint16_t lastChunkPeak() {
+  uint16_t peak = 0;
+  const size_t samples = AUDIO_CHUNK_BYTES / 2;
+  for (size_t i = 0; i < samples; i++) {
+    const int16_t sample = (int16_t)(audioScratch[2 * i] | (audioScratch[(2 * i) + 1] << 8));
+    const uint16_t magnitude = (uint16_t)(sample < 0 ? -(int32_t)sample : sample);
+    if (magnitude > peak) {
+      peak = magnitude;
+    }
+  }
+  return peak;
+}
+
+static void updateVoiceBars() {
+  // A chunk is only 8 ms: gather ~100 ms of peaks per bar so they do not jitter.
+  if (recordedPcmBytes != lastVoicePcmBytes) {
+    lastVoicePcmBytes = recordedPcmBytes;
+    const uint16_t peak = lastChunkPeak();
+    if (peak > voiceRunningPeak) {
+      voiceRunningPeak = peak;
+    }
+  }
+  if ((millis() - lastVoiceBarMs) < 100) {
+    return;
+  }
+  lastVoiceBarMs = millis();
+
+  float level = sqrtf((float)voiceRunningPeak / 16384.0f);
+  if (level > 1.0f) {
+    level = 1.0f;
+  }
+  for (int i = 0; i < VOICE_BARS - 1; i++) {
+    voiceLevels[i] = voiceLevels[i + 1];
+  }
+  voiceLevels[VOICE_BARS - 1] = (uint8_t)(((int)(level * VOICE_MAX_PX)) & ~1);
+  voiceRunningPeak = 0;
+  drawVoiceBars();
+}
+
+static void blinkRecordingMark() {
+  const bool on = ((millis() / 500) % 2) == 0;
+  if (on != recordingMarkOn) {
+    recordingMarkOn = on;
+    gfx->fillRect(24, 76, 20, 20, on ? uiColorAccentBlue() : uiColorBackground());
+  }
+}
+
+// "Pensando": the word and a 5-bar wave, centered as a block on the screen. All
+// positions and sizes are even (the AMOLED only takes aligned drawing windows).
+static const int THINK_TITLE_Y = 180;
+static const int THINK_BARS = 5;
+static const int THINK_BAR_W = 20;
+static const int THINK_BAR_STEP = 36;
+static const int THINK_BARS_Y = 242;
+static const int THINK_BARS_H = 80;
+static const int THINK_MIN_PX = 16;
+static const uint32_t THINK_FRAME_MS = 90;
+
+static void drawThinkingTitle() {
+  const String title = "Pensando";
+  useSizedTextStyle(uiColorInk(), uiColorBackground(), 4);
+  gfx->setCursor(((gfx->width() - (utf8VisibleLength(title) * 24)) / 2) & ~1, THINK_TITLE_Y);
+  printUiText(title);
+}
+
+// Each bar follows the same sine with a delay, so the wave travels left to right.
+static void drawThinkingWave(uint32_t nowMs) {
+  const int blockWidth = ((THINK_BARS - 1) * THINK_BAR_STEP) + THINK_BAR_W;
+  const int firstX = ((gfx->width() - blockWidth) / 2) & ~1;
+  const float time = (float)nowMs / 1000.0f;
+  for (int i = 0; i < THINK_BARS; i++) {
+    const float wave = 0.5f + (0.5f * sinf((time * 7.5f) - (i * 0.9f)));
+    const int height = THINK_MIN_PX + (2 * (int)((THINK_BARS_H - THINK_MIN_PX) * wave / 2.0f));
+    const int x = firstX + (i * THINK_BAR_STEP);
+    gfx->fillRect(x, THINK_BARS_Y, THINK_BAR_W, THINK_BARS_H - height, uiColorBackground());
+    gfx->fillRect(x, THINK_BARS_Y + THINK_BARS_H - height, THINK_BAR_W, height, uiColorAccentBlue());
   }
 }
 
@@ -1201,15 +1359,17 @@ static void updateActivityAnimation() {
       lastRecordingSecondShown = seconds;
       drawRecordingTimer(seconds);
     }
+    blinkRecordingMark();
+    updateVoiceBars();
     return;
   }
   lastRecordingSecondShown = -1;
 
   if (appState == STATE_UPLOADING) {
-    const int phase = (int)((millis() / 350) % 3);
-    if (phase != lastThinkingPhaseShown) {
-      lastThinkingPhaseShown = phase;
-      drawThinkingDots(phase);
+    const int frame = (int)(millis() / THINK_FRAME_MS);
+    if (frame != lastThinkingPhaseShown) {
+      lastThinkingPhaseShown = frame;
+      drawThinkingWave(millis());
     }
     return;
   }
@@ -1360,19 +1520,19 @@ void drawHomeScreen() {
   gfx->setCursor(margin, 74);
   printUiText(currentSpainTimeText());
 
-  gfx->fillRoundRect(margin, 196, tileWidth, 112, 4, uiColorAccentBlue());
-  useSizedTextStyle(uiColorOnInk(), uiColorAccentBlue(), 4);
+  gfx->fillRoundRect(margin, 196, tileWidth, 112, 4, uiColorBrand());
+  useSizedTextStyle(uiColorInk(), uiColorBrand(), 4);
   gfx->setCursor(margin + 22, 214);
   printUiText("Pedir pienso");
-  useSizedTextStyle(uiColorOnInk(), uiColorAccentBlue(), 2);
+  useSizedTextStyle(uiColorInk(), uiColorBrand(), 2);
   gfx->setCursor(margin + 22, 266);
   printUiText("Di: pedir pienso");
 
-  gfx->fillRoundRect(margin, 324, tileWidth, 96, 4, uiColorInk());
-  useSizedTextStyle(uiColorOnInk(), uiColorInk(), 4);
+  gfx->fillRoundRect(margin, 324, tileWidth, 96, 4, uiColorUserBubble());
+  useSizedTextStyle(uiColorOnInk(), uiColorUserBubble(), 4);
   gfx->setCursor(margin + 22, 338);
   printUiText("Recordatorio");
-  useSizedTextStyle(uiColorOnInk(), uiColorInk(), 2);
+  useSizedTextStyle(uiColorOnInk(), uiColorUserBubble(), 2);
   gfx->setCursor(margin + 22, 382);
   printUiText("Di: av\xC3\xADsame ma\xC3\xB1" "ana");
 }
@@ -1397,11 +1557,14 @@ void renderChatScreen() {
     drawActivityScreen("Grabando", "BOOT  enviar", "PWR   cancelar", true);
     lastRecordingSecondShown = (int)((millis() - recordingStartedMs) / 1000);
     drawRecordingTimer(lastRecordingSecondShown);
+    resetVoiceBars();
+    drawVoiceBars();
     drawBatteryIndicator();
   } else if (appState == STATE_UPLOADING) {
-    drawActivityScreen("Pensando", "", "", false);
-    lastThinkingPhaseShown = (int)((millis() / 350) % 3);
-    drawThinkingDots(lastThinkingPhaseShown);
+    gfx->fillScreen(uiColorBackground());
+    drawThinkingTitle();
+    lastThinkingPhaseShown = (int)(millis() / THINK_FRAME_MS);
+    drawThinkingWave(millis());
     drawBatteryIndicator();
   } else if (homeScreenWanted()) {
     drawHomeScreen();
