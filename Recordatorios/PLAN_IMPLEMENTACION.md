@@ -85,12 +85,12 @@ Frases breus (`Message_text`) i veu encara més curta (`Message_voice`). Resum t
 
 ## Checklist regles obligatòries
 
-- [ ] 1. Crear amb data+hora, text opcional (alarma sense text)
-- [ ] 2. Data i hora vàlides, format `YYYY-MM-DD HH:MM`
-- [ ] 3. Mai al passat
-- [ ] 4. Tons `tono1/2/3`, per defecte `tono1`
-- [ ] 5. Resum + confirmació abans de crear
-- [ ] 6. Sortir en qualsevol moment (`end_conversation()`)
+- [x] 1. Crear amb data+hora, text opcional (alarma sense text)
+- [x] 2. Data i hora vàlides, format `YYYY-MM-DD HH:MM`
+- [x] 3. Mai al passat
+- [x] 4. Tons `tono1/2/3`, per defecte `tono1`
+- [x] 5. Resum + confirmació abans de crear
+- [x] 6. Sortir en qualsevol moment (`end_conversation()`)
 
 ## Riscos coneguts
 

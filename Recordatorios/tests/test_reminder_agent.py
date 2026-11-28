@@ -9,12 +9,25 @@ NOW = datetime(2026, 3, 10, 12, 0)
 
 
 class FakeBrain:
-    def __init__(self, fail=False):
+    def __init__(self, fail=False, reminders=None):
         self.created = []
+        self.cancelled = []
         self.fail = fail
+        self.reminders = reminders or []
 
     def api(self):
-        return {"create_reminder": self.create_reminder}
+        return {
+            "create_reminder": self.create_reminder,
+            "list_reminders": self.list_reminders,
+            "cancel_reminder": self.cancel_reminder,
+        }
+
+    def list_reminders(self, include_closed=False, limit=10):
+        return {"count": len(self.reminders), "reminders": self.reminders[:limit]}
+
+    def cancel_reminder(self, reminder_id):
+        self.cancelled.append(reminder_id)
+        return {"updated": True, "reminder": {"reminder_id": reminder_id}}
 
     def create_reminder(self, text, scheduled_at, tone="tono1", metadata=None):
         if self.fail:
@@ -174,6 +187,69 @@ class ExitTests(unittest.TestCase):
         result, brain = run("cancelar", llm("REM_CREATE", fecha="20-08-2027", hora="10:00", validado="Si"), prev)
         self.assertTrue(result["delete_conversation"])
         self.assertEqual(brain.created, [])
+
+
+def rem(i, when, text):
+    return {"reminder_id": i, "scheduled_at": when, "text": text, "status": "pending", "tone": "tono1"}
+
+
+TWO = [rem("a", "2027-08-20T10:00:00", "Reunion"), rem("b", "2027-08-21T09:30:00", "Dentista")]
+
+
+class InfoTests(unittest.TestCase):
+    def test_list(self):
+        result, _ = run("que tengo", llm("REM_INFO_LIST"), brain=FakeBrain(reminders=TWO))
+        self.assertIn("20-08-2027 10:00 Reunion", result["reply"])
+        self.assertEqual(state_of(result), "REM_WAITING_REQUEST")
+        self.assertFalse(result["delete_conversation"])
+
+    def test_list_empty_and_failure(self):
+        result, _ = run("x", llm("REM_INFO_LIST"), brain=FakeBrain())
+        self.assertIn("No tienes", result["reply"])
+
+        class Broken(FakeBrain):
+            def list_reminders(self, **kw):
+                raise RuntimeError("x")
+
+        result, _ = run("x", llm("REM_INFO_LIST"), brain=Broken())
+        self.assertIn("No he podido", result["reply"])
+
+
+class CancelTests(unittest.TestCase):
+    def test_single_match_asks_confirmation_then_cancels(self):
+        brain = FakeBrain(reminders=TWO)
+        result, _ = run("cancela el de las 10", llm("REM_CANCEL", fecha="", hora="10:00"), brain=brain)
+        self.assertEqual(state_of(result), "REM_CANCEL")
+        self.assertIn("Reunion", result["reply"])
+        self.assertEqual(brain.cancelled, [])
+
+        result2, _ = run("si", llm("REM_CAPTURE"), previous_state=result["agent_state"], brain=brain)
+        self.assertEqual(brain.cancelled, ["a"])
+        self.assertTrue(result2["delete_conversation"])
+
+    def test_negative_aborts_even_if_llm_says_exit(self):
+        brain = FakeBrain(reminders=TWO)
+        first, _ = run("cancela el de las 10", llm("REM_CANCEL", hora="10:00"), brain=brain)
+        result, _ = run("no", llm("REM_EXIT"), previous_state=first["agent_state"], brain=brain)
+        self.assertEqual(brain.cancelled, [])
+        self.assertFalse(result["delete_conversation"])
+
+    def test_ambiguous_lists_then_ordinal_picks(self):
+        brain = FakeBrain(reminders=TWO)
+        first, _ = run("cancela una", llm("REM_CANCEL"), brain=brain)
+        self.assertIn("1)", first["reply"])
+        second, _ = run("el segundo", llm("REM_CANCEL"), previous_state=first["agent_state"], brain=brain)
+        self.assertIn("Dentista", second["reply"])
+        run("vale", llm("REM_CANCEL"), previous_state=second["agent_state"], brain=brain)
+        self.assertEqual(brain.cancelled, ["b"])
+
+    def test_only_one_reminder_goes_straight_to_confirmation(self):
+        result, _ = run("cancela el recordatorio", llm("REM_CANCEL"), brain=FakeBrain(reminders=TWO[:1]))
+        self.assertIn("¿Cancelo", result["reply"])
+
+    def test_nothing_to_cancel(self):
+        result, _ = run("cancela el recordatorio", llm("REM_CANCEL"), brain=FakeBrain())
+        self.assertIn("No tienes", result["reply"])
 
 
 if __name__ == "__main__":

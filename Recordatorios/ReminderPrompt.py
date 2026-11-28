@@ -64,6 +64,14 @@ Ejemplos (solo el cambio relevante del JSON):
 - Usuario: "si" (estaba en REM_CONFIRM) -> Estado `REM_CREATE`.
 - Usuario: "salir" -> Estado `REM_EXIT`.
 
+Consultar y cancelar:
+- "que recordatorios tengo", "ver mis alarmas" -> Estado `REM_INFO_LIST`.
+- "cancela el de las 10", "borra la alarma de la reunion" -> Estado `REM_CANCEL`.
+  Rellena en `Reminder` solo lo que el usuario diga del recordatorio a cancelar
+  (Fecha, Hora y/o Texto); deja vacio lo demas. Nunca inventes un `ReminderId`.
+- Si ya estas en `REM_CANCEL`, mantente en `REM_CANCEL` y no cambies de estado:
+  el backend gestiona la lista y la confirmacion.
+
 Modelo mental recomendado:
 - `REM_WAITING_REQUEST`: aun no esta claro que quiere hacer
 - `REM_CAPTURE`: esta construyendo o editando el recordatorio
