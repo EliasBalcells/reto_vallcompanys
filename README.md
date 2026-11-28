@@ -136,9 +136,9 @@ Dentro de PedidoPienso, tres consultas sobre las mismas granjas. Solo informan y
 
 | Di al reloj | Responde |
 |---|---|
-| «¿Qué alertas hay?» | Las granjas por nivel y el motivo: «1 crítica: Can Rovira (stock para unos 3 días). 3 a revisar: El Encinar (…); … 1 puede avanzar: Los Olivos (etapa 3 completada). Sin lote activo: La Pradera.» |
-| «¿Qué alerta hay en Can Rovira?» | El detalle de esa granja: nivel, todos los motivos y el tiempo |
-| «¿Qué me recomiendas?» | Qué hacer, por orden: «1. Can Rovira: pide 11.000 kg de CM-40 al silo 3. 2. El Encinar: …». «¿Qué hago en Los Almendros?» da solo esa granja |
+| «¿Qué alertas hay?» | Solo el estado de cada granja: «Crítico: Can Rovira. Revisar: El Encinar, El Robledal y Los Almendros. Puede avanzar: Los Olivos. Bloqueada: La Pradera. Al día: …» |
+| «¿Qué alerta hay en Can Rovira?» | El estado y la descripción: «Can Rovira: crítico. Stock para unos 3 días: quedan 6.475 de 30.000 kg (22 %) y consume unos 2.280 kg al día.» (y el tiempo) |
+| «¿Qué me recomiendas?» | Qué hacer y por qué. Justo después de la alerta de una granja, de esa granja: «Can Rovira: pide 11.000 kg de CM-40 al silo 3, porque solo queda stock para unos 3 días.» Si no, de todas, por orden |
 
 | Nivel | Cuándo |
 |---|---|

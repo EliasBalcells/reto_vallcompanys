@@ -23,7 +23,7 @@ except ImportError:
 def ficha(nombre="Granja", dias=10.0, etapa_completa=False, bajas=False, incidencias=0, lote=True):
     cons = {"lote": "01", "animales": 1000, "etapa": 2, "pendiente_etapa": 0 if etapa_completa else 500,
             "pienso_siguiente": "CC-41" if etapa_completa else None} if lote else None
-    st = {"dias": dias, "total": 1000.0, "capacidad": 5000.0, "silos": []} if lote else None
+    st = {"dias": dias, "total": 1000.0, "capacidad": 5000.0, "consumo_dia": 500.0, "silos": []} if lote else None
     return {"granja": nombre, "nombre": nombre, "localidad": "LLEIDA", "tipo": "ENGORDE", "consumo": cons, "stock": st,
             "incidencias": [{}] * incidencias, "bajas": {"pct": 4.0, "alerta": bajas} if lote else None, "tiempo": []}
 
@@ -52,38 +52,37 @@ class MotorTest(unittest.TestCase):
         self.assertEqual([x["nombre"] for x in h], ["B", "C", "D", "A"])
         self.assertEqual(sorted(pedidos), ["B", "C"])  # la incidencia sanitaria no pide pienso
         self.assertEqual(h[0]["acciones"], ["pide 5.000 kg de X al silo 1"])
-        self.assertEqual(h[2]["acciones"], ["revisa con el veterinario la incidencia abierta"])
+        self.assertEqual(h[2]["acciones"], ["revisa los animales con el veterinario"])
 
-    def test_avisos_agrupa_por_nivel_con_motivo(self):
+    def test_alertas_solo_dicen_el_estado_de_cada_granja(self):
         h = rec.analizar([ficha("A", dias=1), ficha("B", dias=4), ficha("C", dias=4), ficha("D", etapa_completa=True),
                           ficha("E", lote=False), ficha("F", dias=20)])
         texto, voz = rec.avisos(h)
-        self.assertIn("1 crítica: A (stock para 1 día).", texto)
-        self.assertIn("2 a revisar: B (stock para unos 4 días); C (stock para unos 4 días).", texto)
-        self.assertIn("1 puede avanzar: D (etapa 2 completada: toca CC-41).", texto)
-        self.assertIn("Sin lote activo: E.", texto)
-        self.assertIn("1 al día.", texto)
-        self.assertEqual(voz, "1 crítica: A, stock para 1 día. 2 a revisar: B y C. 1 puede avanzar: D. Sin lote activo: E.")
+        self.assertEqual(texto, "Crítico: A. Revisar: B y C. Puede avanzar: D. Bloqueada: E. Al día: F.")
+        self.assertEqual(voz, "Crítico: A. Revisar: B y C. Puede avanzar: D. Bloqueada: E. 1 al día.")
         self.assertEqual(rec.avisos(rec.analizar([ficha(dias=20)])), ("Sin alertas: todas las granjas están al día.", "Sin alertas."))
 
-    def test_aviso_de_una_granja_da_todos_los_motivos(self):
+    def test_alerta_de_una_granja_da_el_estado_y_luego_la_descripcion(self):
         h = rec.analizar([ficha("A", dias=1, incidencias=2, bajas=True)])[0]
         texto, voz = rec.aviso_granja(h)
-        self.assertTrue(texto.startswith("A (crítico): stock para 1 día; bajas por encima de lo normal"), texto)
-        self.assertIn("2 incidencias sanitarias abiertas", texto)
-        self.assertTrue(voz.startswith("A: crítico, stock para 1 día;"), voz)
+        self.assertTrue(texto.startswith("A: crítico. Stock para 1 día: quedan 1.000 de 5.000 kg (20 %)"), texto)
+        self.assertIn("Bajas por encima de lo normal", texto)
+        self.assertIn("2 incidencias sanitarias abiertas.", texto)
+        self.assertTrue(voz.startswith("A: crítico. Stock para 1 día."), voz)
 
-    def test_recomendaciones_dicen_que_hacer_en_orden_y_omiten_lo_que_esta_al_dia(self):
+    def test_recomendaciones_dicen_que_hacer_en_orden_y_por_que(self):
         def proponer(f):
             return {"granja": f["granja"], "pienso": "X", "kilos": 8000, "silo": "2"}
         h = rec.analizar([ficha("A", dias=1), ficha("B", dias=4), ficha("C", dias=20), ficha("D", etapa_completa=True),
                           ficha("E", bajas=True, dias=30)], proponer=proponer)
         texto, voz = rec.recomendaciones(h, maximo=2)
-        self.assertTrue(texto.startswith("Te recomiendo: 1. A: pide 8.000 kg de X al silo 2."), texto)
-        self.assertNotIn("C", texto.replace("Te recomiendo", ""))
-        self.assertIn("Después:", texto)
-        self.assertEqual(voz, "Te recomiendo. A: pide 8.000 kg de X al silo 2. E: avisa al veterinario por las bajas.")
+        self.assertTrue(texto.startswith("Te recomiendo: 1. A: pide 8.000 kg de X al silo 2, porque solo queda stock para 1 día."), texto)
+        self.assertIn("2. E: avisa al veterinario, porque las bajas están por encima de lo normal", texto)
+        self.assertIn("Después: B y D.", texto)
+        self.assertEqual(voz, "Te recomiendo. A: pide 8.000 kg de X al silo 2. E: avisa al veterinario.")
         self.assertEqual(rec.recomendacion_granja(h[-1])[0], "C: nada que hacer, está al día.")
+        self.assertEqual(rec.recomendacion_granja(next(x for x in h if x["nombre"] == "D"))[0],
+                         "D: pasa al siguiente pienso, CC-41, porque la etapa 2 ya está completa.")
 
 
 class BaseLocalTest(unittest.TestCase):
@@ -133,28 +132,31 @@ class StockTest(BaseLocalTest):
 
 
 class AgenteTest(BaseLocalTest):
-    def test_avisos_en_general_dicen_nivel_y_motivo(self):
+    def test_alertas_en_general_dicen_solo_el_estado(self):
         r = turno(self.brain, None, "¿qué alertas hay?", llm("PP_INFO_AVISOS"))
-        self.assertIn("1 crítica: Can Rovira (stock para unos 3 días).", r["reply"])
-        self.assertIn("Sin lote activo: La Pradera.", r["reply"])
-        self.assertNotIn("Sugiero", r["reply"])
-        self.assertIn("Can Rovira, stock para", r["voice_reply"])
+        self.assertTrue(r["reply"].startswith("Crítico: Can Rovira. Revisar: "), r["reply"])
+        self.assertIn("Bloqueada: La Pradera.", r["reply"])
+        self.assertNotIn("stock", r["reply"])
         self.assertFalse(r["delete_conversation"])
 
-    def test_aviso_de_una_granja_da_el_detalle(self):
+    def test_alerta_de_una_granja_y_despues_que_me_recomiendas_de_esa_granja(self):
         r = turno(self.brain, None, "¿qué alerta hay en can rovira?", llm("PP_INFO_AVISOS", pedido("can rovira")))
-        self.assertTrue(r["reply"].startswith("Can Rovira (crítico): stock para unos 3 días."), r["reply"])
-        self.assertEqual(r["voice_reply"], "Can Rovira: crítico, stock para unos 3 días.")
-
-    def test_recomendaciones_dicen_que_pedir_con_pedido_validado(self):
-        r = turno(self.brain, None, "¿qué me recomiendas hoy?", llm("PP_INFO_RECOMENDACIONES"))
+        self.assertTrue(r["reply"].startswith("Can Rovira: crítico. Stock para unos 3 días: quedan "), r["reply"])
+        self.assertEqual(r["voice_reply"], "Can Rovira: crítico. Stock para unos 3 días.")
+        r = turno(self.brain, r["agent_state"], "¿qué me recomiendas?", llm("PP_INFO_RECOMENDACIONES"))
+        self.assertTrue(r["reply"].startswith("Can Rovira: pide "), r["reply"])
+        self.assertIn("kg de CM-40 al silo 3, porque solo queda stock para unos 3 días.", r["reply"])
+        # Tras las alertas generales, la recomendación vuelve a ser de todas.
+        r = turno(self.brain, r["agent_state"], "¿qué alertas hay?", llm("PP_INFO_AVISOS"))
+        r = turno(self.brain, r["agent_state"], "¿qué me recomiendas?", llm("PP_INFO_RECOMENDACIONES"))
         self.assertTrue(r["reply"].startswith("Te recomiendo: 1. Can Rovira: pide "), r["reply"])
-        self.assertIn("kg de CM-40 al silo 3", r["reply"])
+
+    def test_recomendacion_de_una_granja_nombrada(self):
         r = turno(self.brain, None, "¿qué hago en los almendros?", llm("PP_INFO_RECOMENDACIONES", pedido("los almendros")))
         self.assertTrue(r["reply"].startswith("Los Almendros: pide "), r["reply"])
 
     def test_si_el_llm_lo_toma_por_saludo_lo_recoge_la_red_de_seguridad(self):
-        for frase, empieza in (("¿hay alguna alerta?", "1 crítica"), ("¿hay algún aviso?", "1 crítica"), ("¿qué alertas hay?", "1 crítica"),
+        for frase, empieza in (("¿hay alguna alerta?", "Crítico"), ("¿hay algún aviso?", "Crítico"), ("¿qué alertas hay?", "Crítico"),
                                ("¿qué debería pedir hoy?", "Te recomiendo"), ("dame las recomendaciones", "Te recomiendo")):
             r = turno(self.brain, None, frase, llm("PP_WAITING_REQUEST"))
             self.assertEqual(r["agent_state"]["ModelParms"]["Estado"], "PP_WAITING_REQUEST", frase)
@@ -166,7 +168,7 @@ class AgenteTest(BaseLocalTest):
         self.assertIn("1 incidencia sanitaria abierta", r["reply"])
         sanidad.registrar_bajas("0011", "03", 40)  # Masia La Font: 6,4 % del lote
         r = turno(self.brain, None, "¿qué avisos hay?", llm("PP_INFO_AVISOS"))
-        self.assertIn("Masia La Font (bajas por encima de lo normal", r["reply"])
+        self.assertIn("Crítico: Can Rovira y Masia La Font.", r["reply"])
 
     def test_no_toca_el_pedido_en_curso(self):
         lineas = [{"Pienso": "CC-31", "LineasPienso": [{"Kilos": "8000", "Silo": "1"}]}]
@@ -179,7 +181,7 @@ class AgenteTest(BaseLocalTest):
     def test_sin_red_el_tiempo_no_tumba_las_recomendaciones(self):
         with mock.patch.object(tiempo, "precargar", side_effect=OSError("sin red")):
             r = turno(self.brain, None, "¿qué avisos hay?", llm("PP_INFO_AVISOS"))
-        self.assertIn("1 crítica", r["reply"])
+        self.assertIn("Crítico: Can Rovira", r["reply"])
 
     def test_crear_un_pedido_apunta_la_entrega_en_el_stock_despues_de_brain(self):
         brain = FakeBrain()
@@ -216,7 +218,7 @@ class ApiTest(BaseLocalTest):
         datos = r.get_json()
         self.assertEqual(datos["hallazgos"][0]["nivel"], "critico")
         self.assertIn("Stock simulado.", datos["texto"])
-        self.assertIn("1 crítica", datos["avisos"])
+        self.assertIn("Crítico: Can Rovira", datos["avisos"])
 
 
 if __name__ == "__main__":
