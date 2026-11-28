@@ -47,6 +47,11 @@ def _leer_json(nombre):
         return json.load(f)
 
 
+def _cargar(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def _num(valor, tipo=float):
     if valor is None or valor == "":
         return None
@@ -70,16 +75,16 @@ def construir(destino=None):
                 (f["Granja"], f["Nombre"], f["Localidad"], f["TipoGranja"], 1 if f["Vigente"] else 0),
             )
         for path in sorted(glob.glob(os.path.join(DUMP, "farm_*_lotes.json"))):
-            for l in json.load(open(path, encoding="utf-8"))["lots"]:
+            for l in _cargar(path)["lots"]:
                 conn.execute(
                     "INSERT INTO lotes VALUES (?, ?, ?, ?, ?)",
                     (l["Granja"], l["Lote"], 1 if l["Estado"] else 0, l.get("FechaEntrada"), _num(l.get("Cantidad"), int)),
                 )
         for path in sorted(glob.glob(os.path.join(DUMP, "farm_*_silos.json"))):
-            for s in json.load(open(path, encoding="utf-8"))["silos"]:
+            for s in _cargar(path)["silos"]:
                 conn.execute("INSERT INTO silos VALUES (?, ?, ?)", (s["Granja"], str(s["Silo"]), _num(s["Capacidad"], int)))
         for path in sorted(glob.glob(os.path.join(DUMP, "farm_*_programa.json"))):
-            prog = json.load(open(path, encoding="utf-8"))["program"]
+            prog = _cargar(path)["program"]
             for r in prog.get("rows") or []:
                 conn.execute(
                     "INSERT INTO programa (granja, tipo, pienso, descripcion, silo, etapa, prevista, real, desvio_inf, desvio)"

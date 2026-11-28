@@ -102,6 +102,21 @@ Se desactiva con la variable de entorno `BRAIN_PREFETCH=0`. Los tests de `tests/
 - Brain no avisa al reloj cuando se crea. El resultado se ve en el panel (`/dashboard`, sección «Programados») y al preguntarlo por voz.
 - El planificador solo corre con `python app.py`, y los programados se guardan en `dashboard/data/programados.sqlite3` de **ese** ordenador. Si el servidor está apagado a la hora programada, el pedido se crea en cuanto vuelva a arrancar.
 
+## Libro sanitario y previsión de consumo (funcionalidad adicional)
+
+Dentro de PedidoPienso, sin tocar el pedido en curso:
+
+| Di al reloj | Responde |
+|---|---|
+| «En Los Almendros hay seis cerdos que tosen y tienen fiebre» | «Apuntado en Los Almendros: 6 con tos, fiebre (0,4 % del lote). Podría ser gripe porcina o neumonía por App. Aísla los afectados… Orientativo: confírmalo con el veterinario.» |
+| «Hoy se han muerto dos en Can Rovira» | «Apuntadas 2 bajas en Can Rovira. El lote 04 lleva 2 (0,3 % de 760). Dentro de lo normal.» |
+| «¿Hay algún problema sanitario?» / «Los de Los Almendros ya están curados» | Incidencias abiertas por granja / cierra las incidencias |
+| «¿Cuánto come cada cerdo en Los Almendros?» | «1420 animales, 131 días… 10,2 kg por animal. Etapa 2: faltan 2900 kg, unos 26 días a este ritmo; después toca CC-31.» |
+
+- El catálogo de enfermedades es inventado y simplificado (`PedidoPienso/sanidad.py`). Las respuestas siempre remiten al veterinario, y la peste porcina africana se avisa como de declaración obligatoria.
+- Las incidencias y bajas se guardan en la base local (`brain_local`). El consumo usa los datos reales de Brain y descuenta las bajas apuntadas.
+- Panel: `/dashboard/api/sanidad` y `/dashboard/api/consumo`.
+
 ## Panel web de pedidos
 
 Con `app.py` en marcha, abre **http://127.0.0.1:5000/dashboard** (o la URL de ngrok + `/dashboard`).
