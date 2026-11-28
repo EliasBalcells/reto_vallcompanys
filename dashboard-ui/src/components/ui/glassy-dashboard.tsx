@@ -6,6 +6,7 @@ import {
   ArrowDownToLine, ArrowRight, ArrowUpRight, ArrowDownRight, Bell, BriefcaseBusiness, ChevronRight,
   CircleDollarSign, Clock3, Download, Ellipsis, Filter, LayoutDashboard, ListChecks, Moon, PiggyBank,
   RefreshCw, Search, ShieldCheck, Sprout, Sun, TrendingUp, TriangleAlert, Warehouse, Wheat, X, Zap, Sheet,
+  CalendarClock, HeartPulse, Snowflake, ThermometerSun,
 } from "lucide-react";
 
 import { useGSAP } from "@gsap/react";
@@ -42,11 +43,36 @@ export type Granja = {
 
 export type Recordatorio = { reminder_id: string; scheduled_at: string; status: string; text: string; tone: string };
 
+export type Incidencia = { id: number; fecha: string; granja: string; lote: string; descripcion: string; sintomas: string; afectados: number | null; sospecha: string; estado: string };
+export type SanidadGranja = {
+  granja: string; nombre: string; incidencias: Incidencia[];
+  lote?: string; animales?: number | null; bajas?: number; bajas_pct?: number; bajas_semana?: number; alerta?: boolean;
+};
+export type DiaTiempo = { fecha: string; tmax: number; tmin: number; humedad: number | null };
+export type AlertaTiempo = { fecha: string; cuando: string; tipo: "calor" | "frio" | "helada"; nivel: string; tmax: number; tmin: number; thi: number };
+export type TiempoGranja = { granja: string; nombre: string; localidad: string; prevision: DiaTiempo[]; alertas: AlertaTiempo[] };
+export type ConsumoGranja = {
+  granja: string; nombre: string; tipo?: string; vivos?: number; dias?: number | null; bajas?: number;
+  kg_animal?: number; kg_animal_dia?: number; etapa?: number; pendiente_etapa?: number; dias_etapa?: number | null;
+  pienso_siguiente?: string | null; error?: string;
+};
+export type Hallazgo = {
+  granja: string; nombre: string; tipo: string; nivel: "critico" | "revisar" | "puede_avanzar" | "bloqueada" | "al_dia" | string;
+  motivos: string[]; acciones: string[]; notas: string[];
+};
+export type Programado = { id: number; ejecutar: string; granja: string; kilos: number; estado: string; resultado: string };
+
 export interface DashboardData {
   pedidos: Pedido[];
   granjas: Granja[];
   recordatorios: Recordatorio[];
   actualizado: Date | null;
+  informe?: string | null;
+  sanidad?: SanidadGranja[];
+  tiempo?: TiempoGranja[];
+  consumo?: ConsumoGranja[];
+  recomendaciones?: Hallazgo[];
+  programados?: Programado[];
 }
 
 export interface GlassyDashboardProps {
@@ -428,6 +454,15 @@ const dashboardStyles = `
 .gd-status[data-state="teal"] { --gd-status-color: var(--gd-teal); }
 .gd-status[data-state="coral"] { --gd-status-color: var(--gd-coral); }
 .gd-status i { inline-size: 5px; block-size: 5px; border-radius: 50%; background: currentColor; }
+.gd-informe-text { font-size: 13px; line-height: 1.55; font-weight: 600; max-inline-size: 110ch; }
+.gd-alertas { display: flex; flex-wrap: wrap; gap: 6px; margin-block-start: 11px; }
+.gd-alertas .gd-status { white-space: normal; }
+.gd-tiempo { display: grid; gap: 3px; }
+.gd-tiempo span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.gd-tiempo small { min-inline-size: 44px; color: var(--gd-muted); }
+.gd-tiempo svg { width: 12px; height: 12px; }
+.gd-tiempo [data-alerta="helada"], .gd-tiempo [data-alerta="calor"] { color: var(--gd-coral); font-weight: 800; }
+.gd-tiempo [data-alerta="frio"] { color: var(--gd-ochre); font-weight: 800; }
 .gd-empty { padding: 12px 3px; color: var(--gd-muted); font-size: 12px; }
 
 .gd-app [data-tone="ink"] { --gd-series: var(--gd-graph-ink); }
@@ -928,7 +963,7 @@ function buildModel(data: DashboardData, days: number, now: Date): Model {
 
 /* ---------- Cola de trabajo: recordatorios, pedidos recientes y avisos ---------- */
 
-const workStatuses = ["Cambio de etapa", "Recordatorios", "Pedidos recientes", "Avisos"] as const;
+const workStatuses = ["Cambio de etapa", "Recordatorios", "Pedidos recientes", "Avisos", "Programados", "Sanidad"] as const;
 type WorkStatus = typeof workStatuses[number];
 
 type WorkItem = {
@@ -974,6 +1009,37 @@ function buildWork(data: DashboardData, now: Date): WorkItem[] {
       tool: "Recordatorios", owner: "Reloj", status: "Recordatorios", timestamp: whenLabel(date, now),
     }));
 
+  const nombreDe = (codigo: string) => data.granjas.find(g => g.granja === codigo)?.nombre ?? `Granja ${codigo}`;
+
+  (data.programados ?? []).forEach(p => {
+    const when = parseDate(p.ejecutar.replace(" ", "T"));
+    const estado: Record<string, string> = { pendiente: "Pendiente", ejecutando: "Creándose", creado: `Creado: pedido ${p.resultado}`, fallido: "No creado", cancelado: "Cancelado" };
+    items.push({
+      id: `PRO-${p.id}`, name: `${nombreDe(p.granja)} · ${kg(p.kilos)}`,
+      description: `${estado[p.estado] ?? p.estado}${p.estado === "fallido" && p.resultado ? `: ${p.resultado}` : ""}. Programado n.º ${p.id} para el ${when ? `${dayFmt.format(when)} a las ${timeFmt.format(when)}` : p.ejecutar}.`,
+      tool: "Planificador", owner: nombreDe(p.granja), status: "Programados", timestamp: when ? whenLabel(when, now) : p.ejecutar,
+    });
+  });
+
+  (data.sanidad ?? []).forEach(g => {
+    g.incidencias.forEach(i => items.push({
+      id: `SAN-${i.id}`, name: `${g.nombre}: ${i.afectados ? `${i.afectados} animales` : "incidencia"}`,
+      description: `${i.descripcion}.${i.sospecha ? ` Podría ser ${i.sospecha.split(",").join(" o ")}.` : ""} Orientativo: confírmalo con el veterinario.`,
+      tool: "Libro sanitario", owner: g.nombre, status: "Sanidad", timestamp: i.fecha.slice(5, 16).replace("-", "/"),
+    }));
+    if (g.alerta) items.push({
+      id: `BAJ-${g.granja}`, name: `${g.nombre}: bajas por encima de lo normal`,
+      description: `El lote ${g.lote} lleva ${g.bajas} bajas apuntadas (${pctFmt(g.bajas_pct ?? 0)}), ${g.bajas_semana} esta semana. Avisa al veterinario.`,
+      tool: "Libro sanitario", owner: g.nombre, status: "Sanidad", timestamp: `lote ${g.lote}`,
+    });
+  });
+
+  (data.recomendaciones ?? []).filter(h => h.nivel === "critico").forEach(h => items.push({
+    id: `REC-CRIT-${h.granja}`, name: `${h.nombre}: crítico`,
+    description: `${h.motivos.join("; ")}.${h.acciones.length ? ` Recomendación: ${h.acciones.join("; ")}.` : ""}`,
+    tool: "Recomendaciones", owner: h.nombre, status: "Avisos", timestamp: "hoy",
+  }));
+
   data.pedidos.slice(0, 6).forEach(p => {
     const when = parseDate(p.creado);
     const piensos = [...new Set(p.lineas.map(l => l.pienso))].join(", ");
@@ -992,6 +1058,8 @@ const statusStyle: Record<WorkStatus, { icon: ReactNode; tone: "teal" | "coral" 
   "Recordatorios": { icon: <Clock3 />, tone: "ochre" },
   "Pedidos recientes": { icon: <Zap />, tone: "teal" },
   "Avisos": { icon: <TriangleAlert />, tone: "ink" },
+  "Programados": { icon: <CalendarClock />, tone: "teal" },
+  "Sanidad": { icon: <HeartPulse />, tone: "coral" },
 };
 
 /* ---------- Gráficos adaptados del componente original ---------- */
@@ -1209,6 +1277,88 @@ function FarmTable({ granjas }: { granjas: Granja[] }) {
   </Panel>;
 }
 
+
+/* ---------- Informe del día, alertas y estado de cada granja ---------- */
+
+const pctFmt = (valor: number) => `${valor.toLocaleString("es-ES", { maximumFractionDigits: 1 })} %`;
+const nivelLabel: Record<string, string> = { critico: "Crítico", revisar: "Revisar", puede_avanzar: "Puede avanzar", bloqueada: "Sin lote", al_dia: "Al día" };
+const nivelTone = (nivel: string): "teal" | "coral" | "ink" => nivel === "critico" ? "coral" : nivel === "al_dia" || nivel === "puede_avanzar" ? "teal" : "ink";
+
+type Alerta = { id: string; tone: "teal" | "coral" | "ink"; texto: string };
+
+function alertasDe(data: DashboardData): Alerta[] {
+  const alertas: Alerta[] = [];
+  (data.sanidad ?? []).forEach(g => {
+    if (g.alerta) alertas.push({ id: `b-${g.granja}`, tone: "coral", texto: `${g.nombre}: bajas altas (${pctFmt(g.bajas_pct ?? 0)})` });
+    if (g.incidencias.length) alertas.push({ id: `i-${g.granja}`, tone: "coral", texto: `${g.nombre}: ${g.incidencias.length} incidencia${g.incidencias.length > 1 ? "s" : ""} sanitaria${g.incidencias.length > 1 ? "s" : ""}` });
+  });
+  (data.tiempo ?? []).forEach(g => {
+    g.alertas.filter(a => a.cuando === "hoy" || a.cuando === "mañana").slice(0, 1).forEach(a => alertas.push({
+      id: `t-${g.granja}`, tone: a.tipo === "frio" ? "ink" : "coral",
+      texto: `${g.nombre}: ${a.tipo === "calor" ? `calor ${a.nivel}` : a.tipo === "helada" ? "helada" : "frío"} ${a.cuando} (${Math.round(a.tipo === "calor" ? a.tmax : a.tmin)} °C)`,
+    }));
+  });
+  (data.recomendaciones ?? []).filter(h => h.nivel === "critico").forEach(h =>
+    alertas.push({ id: `r-${h.granja}`, tone: "coral", texto: `${h.nombre}: ${h.motivos[0] ?? "crítico"}` }));
+  (data.programados ?? []).filter(p => p.estado === "fallido").forEach(p =>
+    alertas.push({ id: `p-${p.id}`, tone: "coral", texto: `Programado n.º ${p.id} no creado` }));
+  return alertas;
+}
+
+function InformePanel({ data }: { data: DashboardData }) {
+  const alertas = alertasDe(data);
+  const texto = (data.informe ?? "").replace(/^Informe de las granjas\.\s*/, "");
+  return <Panel title="Informe del día" subtitle="Lo mismo que responde el reloj a «hazme un informe de las granjas»" className="gd-informe"
+    action={<span className="gd-unit">{alertas.length ? `${alertas.length} alerta${alertas.length > 1 ? "s" : ""}` : "sin alertas"}</span>}>
+    <p className="gd-informe-text">{texto || "Preparando el informe…"}</p>
+    {alertas.length > 0 && <div className="gd-alertas" aria-label="Alertas">
+      {alertas.map(a => <Badge key={a.id} label={a.texto} tone={a.tone} />)}
+    </div>}
+  </Panel>;
+}
+
+function TiempoCelda({ t }: { t?: TiempoGranja }) {
+  if (!t || t.prevision.length === 0) return <>—</>;
+  const dias = ["hoy", "mañana", "pasado"];
+  return <span className="gd-tiempo">{t.prevision.slice(0, 3).map((d, i) => {
+    const alerta = t.alertas.find(a => a.fecha === d.fecha);
+    const icono = alerta?.tipo === "calor" ? <ThermometerSun aria-hidden="true" /> : alerta ? <Snowflake aria-hidden="true" /> : null;
+    return <span key={d.fecha} data-alerta={alerta ? alerta.tipo : undefined} title={alerta ? `${alerta.tipo} ${alerta.nivel}` : "sin riesgo"}>
+      {icono}<small>{dias[i]}</small> {Math.round(d.tmin)}–{Math.round(d.tmax)} °C</span>;
+  })}</span>;
+}
+
+function EstadoGranjas({ data }: { data: DashboardData }) {
+  const granjas = data.granjas;
+  return <Panel title="Salud, tiempo y consumo" subtitle="Libro sanitario, previsión real de Open-Meteo, consumo por animal y recomendación de hoy" className="gd-activity">
+    <div className="gd-table-scroll">
+      <table><thead><tr><th scope="col">Granja</th><th scope="col">Salud</th><th scope="col">Tiempo (3 días)</th><th scope="col">Consumo</th><th scope="col">Hoy</th></tr></thead>
+        <tbody>{granjas.map(g => {
+          const san = data.sanidad?.find(x => x.granja === g.granja);
+          const tie = data.tiempo?.find(x => x.granja === g.granja);
+          const con = data.consumo?.find(x => x.granja === g.granja);
+          const rec = data.recomendaciones?.find(x => x.granja === g.granja);
+          return <tr key={g.granja}>
+            <td>{g.nombre}<br /><small>{g.localidad}</small></td>
+            <td>{!san ? "—" : <>
+              {san.incidencias.length ? <Badge label={`${san.incidencias.length} incidencia${san.incidencias.length > 1 ? "s" : ""}`} tone="coral" /> : <Badge label="Sin incidencias" tone="teal" />}
+              {san.lote && <><br /><small>{san.bajas ?? 0} bajas · {pctFmt(san.bajas_pct ?? 0)}{san.alerta ? " · alta" : ""}</small></>}
+            </>}</td>
+            <td><TiempoCelda t={tie} /></td>
+            <td>{con?.kg_animal != null ? <>
+              {con.kg_animal.toLocaleString("es-ES", { maximumFractionDigits: 1 })} kg/animal
+              <br /><small>etapa {con.etapa}: ~{con.dias_etapa} días{con.pienso_siguiente ? ` → ${con.pienso_siguiente}` : ""}</small>
+            </> : con?.vivos != null ? <><small>{nf.format(con.vivos)} {con.tipo === "MADRES" ? "madres" : "animales"}</small></> : "—"}</td>
+            <td>{rec ? <><Badge label={nivelLabel[rec.nivel] ?? rec.nivel} tone={nivelTone(rec.nivel)} />
+              {rec.acciones[0] && <><br /><small>{rec.acciones[0]}</small></>}</> : "—"}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </div>
+    {granjas.length === 0 && <p className="gd-empty" role="status">No hay datos de granjas todavía.</p>}
+  </Panel>;
+}
+
 function CommandView({ model, data, work, now, open }: { model: Model; data: DashboardData; work: WorkItem[]; now: Date; open: (view: View) => void }) {
   const next = work.find(item => item.status === "Recordatorios");
   const streams = [
@@ -1216,7 +1366,9 @@ function CommandView({ model, data, work, now, open }: { model: Model; data: Das
     { label: "Madres", text: kg(model.porTipo.MADRES) },
     { label: "Pedidos", text: nf.format(model.pedidos) },
   ];
-  return <div className="gd-command-grid">
+  return <div className="gd-analytics">
+    <InformePanel data={data} />
+    <div className="gd-command-grid">
     <Panel title="Kilos pedidos" className="gd-balance" action={<span className="gd-unit">kg</span>}>
       <div className="gd-balance-number"><Counter value={model.kilos} format="kg" /></div>
       <div className="gd-balance-change">
@@ -1256,6 +1408,7 @@ function CommandView({ model, data, work, now, open }: { model: Model; data: Das
       </Panel>
     </div>
     <Activity rows={model.rows} now={now} />
+    </div>
   </div>;
 }
 
@@ -1311,6 +1464,7 @@ function FarmsView({ model, data }: { model: Model; data: DashboardData }) {
         <MixChart items={mix} totalLabel="Capacidad" />
       </Panel>
     </div>
+    <EstadoGranjas data={data} />
     <FarmTable granjas={data.granjas} />
   </div>;
 }
