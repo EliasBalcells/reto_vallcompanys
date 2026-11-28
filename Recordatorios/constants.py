@@ -8,11 +8,12 @@ STATE_CONFIRM = "REM_CONFIRM"
 STATE_CREATE = "REM_CREATE"
 STATE_INFO_LIST = "REM_INFO_LIST"
 STATE_CANCEL = "REM_CANCEL"
+STATE_RESCHEDULE = "REM_RESCHEDULE"
 STATE_EXIT = "REM_EXIT"
 
 VALID_STATES = frozenset({
     STATE_WAITING, STATE_CAPTURE, STATE_CONFIRM, STATE_CREATE,
-    STATE_INFO_LIST, STATE_CANCEL, STATE_EXIT,
+    STATE_INFO_LIST, STATE_CANCEL, STATE_RESCHEDULE, STATE_EXIT,
 })
 EXIT_STATES = frozenset({STATE_EXIT})
 INFO_STATES = frozenset({STATE_INFO_LIST})
@@ -23,6 +24,15 @@ DEFAULT_TONE = "tono1"
 # Extra keys kept in ModelParms during the cancel flow (read from the previous state).
 KEY_CANCEL_TARGET = "CancelTarget"
 KEY_CANCEL_CANDIDATES = "CancelCandidates"
+KEY_RESCHEDULE_TARGET = "RescheduleTarget"  # reminder being moved
+KEY_RESCHEDULE_CANDIDATES = "RescheduleCandidates"
+KEY_RESCHEDULE_WHEN = "RescheduleWhen"  # proposed "YYYY-MM-DD HH:MM", awaiting confirmation
+
+# state -> keys that mean "a multi-turn flow is in progress"
+FLOW_KEYS = {
+    STATE_CANCEL: (KEY_CANCEL_TARGET, KEY_CANCEL_CANDIDATES),
+    STATE_RESCHEDULE: (KEY_RESCHEDULE_TARGET, KEY_RESCHEDULE_CANDIDATES),
+}
 
 MAX_LISTED = 5  # reminders shown on the small watch screen
 FETCH_LIMIT = 10  # reminders fetched when searching for one to cancel
