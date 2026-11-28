@@ -46,6 +46,20 @@ class SimulacionTest(unittest.TestCase):
         self.assertTrue(r["reply"].startswith("Sí, cabe"), r["reply"])
         self.assertIn("10000 kg", r["reply"])
 
+    def test_pedido_grande_sin_silo_se_parte_y_no_lista_silos(self):
+        # Más de 27000 kg se parte en entregas: no tiene sentido decir "cabe en
+        # los silos 1 y 2", como si el pedido entero entrara en un silo.
+        r = self.simular("los olivos", linea("crecimiento 31", 30000))
+        self.assertTrue(r["reply"].startswith("Sí, se parte en"), r["reply"])
+        self.assertIn("entregas", r["reply"])
+        self.assertIn("30000 kg", r["reply"])
+        self.assertNotIn("silo", r["reply"].lower().replace("no he creado", ""))
+        self.assertEqual(self.brain.creados, [])
+
+    def test_pedido_grande_con_silo_sigue_diciendo_que_se_parte(self):
+        r = self.simular("los olivos", linea("crecimiento 31", 30000, "1"))
+        self.assertTrue(r["reply"].startswith("Sí, se parte en"), r["reply"])
+
     def test_sin_silo_varios_silos_redaccion(self):
         # 8000 kg caben en los dos silos de Los Olivos.
         r = self.simular("los olivos", linea("crecimiento 31", 8000))
