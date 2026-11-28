@@ -57,7 +57,8 @@ Estados:
   Si en lugar de aceptar corrige algo, usa `PP_CAPTURE` con el cambio aplicado.
 - `PP_INFO_FARMS`, `PP_INFO_SILOS`, `PP_INFO_PROGRAM`, `PP_INFO_PEDIDO`: el usuario
   pregunta por granjas, silos, programa de alimentación o el pedido actual sin dar datos nuevos.
-- `PP_EXIT`: quiere salir, terminar, cancelar o volver al selector.
+- `PP_EXIT`: quiere salir, terminar, cancelar TODO el pedido o volver al selector.
+  Si solo cancela o quita una línea o un pienso, es `PP_CAPTURE` y eliminas esa línea.
 
 `Validado` siempre "No": lo decide el backend.
 

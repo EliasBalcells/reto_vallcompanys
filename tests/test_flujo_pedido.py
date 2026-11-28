@@ -171,6 +171,31 @@ class FlujoTest(unittest.TestCase):
         self.assertEqual(r["agent_state"]["ModelParms"]["Estado"], "PP_CAPTURE")
         self.assertIn("5000", r["reply"])
 
+    def test_brain_caido_en_el_matching_no_revienta(self):
+        def boom(*args, **kwargs):
+            raise RuntimeError("Brain 502")
+
+        for nombre in ("get_farms", "get_piensos", "get_farm_silos"):
+            brain = FakeBrain()
+            brain[nombre] = boom
+            lineas = [{"Pienso": "crecimiento", "LineasPienso": [{"Kilos": "6000", "Silo": "1"}]}]
+            r = turno(brain, None, "x", llm("PP_CONFIRM", pedido("0009", lineas)))
+            self.assertEqual(r["agent_state"]["ModelParms"]["Estado"], "PP_CAPTURE", nombre)
+            self.assertIn("No he podido", r["reply"], nombre)
+            self.assertEqual(brain.creados, [], nombre)
+
+    def test_cancelar_una_linea_no_cierra_el_agente(self):
+        lineas = [{"Pienso": "CC-31", "LineasPienso": [{"Kilos": "6000", "Silo": "1"}]}]
+        for texto in ("cancela esa línea", "cancela el pienso", "no quiero salir todavía"):
+            r = turno(self.brain, None, texto, llm("PP_CAPTURE", pedido("0009", lineas)))
+            self.assertFalse(r["delete_conversation"], texto)
+            self.assertNotEqual(r["agent_state"]["ModelParms"]["Estado"], "PP_EXIT", texto)
+
+    def test_cancelar_el_pedido_entero_sale(self):
+        for texto in ("cancelar", "cancela", "cancela el pedido", "cancela todo", "salir"):
+            r = turno(self.brain, None, texto, llm("PP_CAPTURE", pedido("0009")))
+            self.assertTrue(r["delete_conversation"], texto)
+
     def test_respuesta_llm_rota_no_rompe(self):
         agent = PedidoPiensoAgent({"user_text": "hola"}, self.brain)
         agent.set_llm_response({"foo": "bar"})
