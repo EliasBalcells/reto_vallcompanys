@@ -591,8 +591,16 @@ class PedidoPiensoAgent:
         if estado == "PP_EXIT":
             return
         if estado in self.INFO_STATES:
-            # Las consultas no tocan el pedido en curso.
+            # Las consultas no tocan el pedido en curso. La granja por la que se
+            # pregunta llega en el Pedido del LLM y solo se usa para la consulta.
+            consultado = next((p for p in parms["Pedido"] if isinstance(p, dict)), {})
+            self._granja_consulta = _texto(consultado.get("Granja"))
             parms["Pedido"] = copy.deepcopy(prev_parms.get("Pedido") or [])
+            # Al acabar la consulta se vuelve a donde estaba (p. ej. PP_CONFIRM).
+            self._estado_previo = (
+                prev_estado if prev_estado in ("PP_CAPTURE", "PP_CONFIRM") else "PP_WAITING_REQUEST",
+                _texto(prev_parms.get("Validado")) or "No",
+            )
             return
         if estado == "PP_WAITING_REQUEST" and not parms["Pedido"]:
             if not self.chatGPTResponse["Message_text"]:
@@ -2534,19 +2542,125 @@ class PedidoPiensoAgent:
                 return codigo
         return None
 
+    # ------------------------------------------------------------------
+    # Opcional 1: consultas informativas (Persona 1). No crean ni cambian nada.
+    # ------------------------------------------------------------------
     def handle_info_state(self, estado):
         model_parms = self.chatGPTResponse["ModelParms"]
-        model_parms["Validado"] = "No"
-        model_parms["Estado"] = "PP_CAPTURE"
+        estado_previo, validado_previo = getattr(self, "_estado_previo", ("PP_CAPTURE", "No"))
+        model_parms["Estado"] = estado_previo
+        model_parms["Validado"] = validado_previo if estado_previo == "PP_CONFIRM" else "No"
 
-        # TODO participantes:
-        # Implementar aqui las consultas informativas opcionales:
-        # - PP_INFO_FARMS
-        # - PP_INFO_SILOS
-        # - PP_INFO_PROGRAM
-        # - PP_INFO_PEDIDO
-        self.set_message(
-            f"Consulta informativa {estado} no implementada todavia."
+        try:
+            if estado == "PP_INFO_PEDIDO":
+                texto, voz = self._info_pedido()
+            else:
+                granja, aviso = self._granja_para_consulta(obligatoria=estado != "PP_INFO_FARMS")
+                if aviso:
+                    texto, voz = aviso, aviso
+                elif estado == "PP_INFO_FARMS":
+                    texto, voz = self._info_granjas(granja)
+                elif estado == "PP_INFO_SILOS":
+                    texto, voz = self._info_silos(granja)
+                else:
+                    texto, voz = self._info_programa(granja)
+        except Exception as exc:
+            self.log("consulta %s fallida: %s", estado, exc)
+            texto = voz = "No he podido consultarlo ahora. Prueba otra vez."
+
+        if model_parms.get("Pedido") and estado != "PP_INFO_PEDIDO":
+            pregunta = "¿Confirmo el pedido?" if estado_previo == "PP_CONFIRM" else "¿Seguimos con el pedido?"
+            texto, voz = f"{texto} {pregunta}", f"{voz} {pregunta}"
+        self.set_message(texto, voz)
+
+    def _granja_para_consulta(self, obligatoria):
+        """Granja por la que se pregunta; si no dice ninguna, la del pedido en curso."""
+        texto = getattr(self, "_granja_consulta", "")
+        if not texto:
+            pedido = (self.chatGPTResponse["ModelParms"].get("Pedido") or [{}])[0]
+            texto = _texto(pedido.get("Granja"))
+        if not texto:
+            return None, ("¿De qué granja?" if obligatoria else None)
+        farms = self.brain_api["get_farms"](vigente_only=False).get("farms") or []
+        self._nombres_granja = {_texto(f.get("Granja")): _texto(f.get("Nombre")) for f in farms}
+        res = match_granja(texto, farms)
+        if res["status"] == "ok":
+            return res["value"], None
+        if res["status"] == "ambiguous":
+            return None, f"¿Qué granja? {', '.join(res['candidates'])}."
+        return None, f"No encuentro la granja «{texto}»."
+
+    def _info_granjas(self, granja):
+        farms = self.brain_api["get_farms"](vigente_only=False).get("farms") or []
+        if granja:
+            f = next((x for x in farms if _texto(x.get("Granja")) == granja), {})
+            vigente = "vigente" if f.get("Vigente") is True else "no vigente"
+            tipo = _texto(f.get("TipoGranja")).lower()
+            lugar = _texto(f.get("Localidad")).title()
+            texto = f"{granja} {_texto(f.get('Nombre'))}: {tipo}, {lugar}, {vigente}."
+            return texto, f"{_texto(f.get('Nombre'))}, granja de {tipo}, {vigente}."
+        vigentes = [f for f in farms if f.get("Vigente") is True]
+        lista = ", ".join(f"{_texto(f.get('Granja'))} {_texto(f.get('Nombre'))}" for f in vigentes[:8])
+        mas = f" y {len(vigentes) - 8} más" if len(vigentes) > 8 else ""
+        return (
+            f"Hay {len(vigentes)} granjas vigentes: {lista}{mas}.",
+            f"Hay {len(vigentes)} granjas vigentes.",
+        )
+
+    def _info_silos(self, granja):
+        silos = self.brain_api["get_farm_silos"](granja).get("silos") or []
+        nombre = self._nombres_granja.get(granja) or f"La granja {granja}"
+        if not silos:
+            return f"{nombre} no tiene silos.", f"{nombre} no tiene silos."
+        lista = ", ".join(
+            f"{_texto(s.get('Silo'))} ({_fmt_kg(_numero(s.get('Capacidad')) or 0)} kg)" for s in silos
+        )
+        n = f"{len(silos)} silo" + ("" if len(silos) == 1 else "s")
+        return f"{nombre} tiene {n}: {lista}.", f"{nombre} tiene {n}."
+
+    def _info_programa(self, granja):
+        nombre = self._nombres_granja.get(granja) or f"La granja {granja}"
+        info = self.infoGranja(granja)
+        if not info:
+            return f"{nombre} no tiene programa de alimentación.", "No tiene programa."
+        if info.get("tipo") == "MADRES":
+            reparto = ", ".join(f"silo {s} {p}" for s, p in info.get("silos") or [])
+            return f"{nombre} es de madres: {reparto}.", f"{nombre}, granja de madres."
+        texto = f"{nombre} va por la etapa {info.get('etapa')}"
+        if info.get("pienso"):
+            texto += f" ({info['pienso']})"
+        texto += "."
+        if info.get("pendiente") is not None:
+            texto += f" Quedan {_fmt_kg(info['pendiente'])} kg previstos."
+        opciones, _ = self._texto_opciones(self.piensosPermitidos(granja))
+        if opciones:
+            texto += f" {opciones}"
+        return texto, f"{nombre}: etapa {info.get('etapa')}."
+
+    def _info_pedido(self):
+        parms = self.chatGPTResponse["ModelParms"]
+        pedidos = parms.get("Pedido") or []
+        pedido = pedidos[0] if pedidos else None
+        if not pedido or not _texto(pedido.get("Granja")):
+            return "No hay ningún pedido en curso. ¿Para qué granja lo hacemos?", "No hay pedido en curso."
+        if len(pedidos) > 1:
+            return self._resumen_pedidos(pedidos)
+        if not pedido.get("Lineas"):
+            return f"Pedido para la granja {pedido['Granja']}, aún sin piensos. ¿Qué pienso quieres?", "Aún no hay piensos."
+        lineas = []
+        total = 0.0
+        for linea in pedido["Lineas"]:
+            for r in linea.get("LineasPienso", []):
+                kg = _parse_kilos(r.get("Kilos")) or 0
+                total += kg
+                lineas.append(f"{linea.get('Pienso')} {_fmt_kg(kg)} kg silo {r.get('Silo')}")
+        listo = parms.get("Estado") == "PP_CONFIRM"
+        estado = "listo para confirmar" if listo else "sin terminar"
+        pregunta = " ¿Lo confirmo?" if listo else ""
+        return (
+            f"Pedido {estado} para la granja {pedido['Granja']}: {', '.join(lineas)}. "
+            f"Total {_fmt_kg(total)} kg.{pregunta}",
+            f"Pedido de {_fmt_kg(total)} kilos, {estado}.{pregunta}",
         )
 
     def createPedido(self, pedido):
