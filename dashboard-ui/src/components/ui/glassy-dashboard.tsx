@@ -102,7 +102,6 @@ export interface GlassyDashboardProps {
   initialTheme?: "light" | "dark";
 }
 
-const defaultPhoto = `${import.meta.env.BASE_URL}fondo-campo.jpg`;
 
 type ChartTone = "coral" | "ink" | "teal" | "ochre";
 type CountFormat = "number" | "kg" | "tons" | "percent";
@@ -788,9 +787,10 @@ function useNavigationReducedMotion(motion: boolean) {
   return reduced || !motion;
 }
 
-function Dock({ active, side = false, select }: {
+function Dock({ active, side = false, top = false, select }: {
   active: View;
   side?: boolean;
+  top?: boolean;
   select: (view: View) => void;
 }) {
   const nav = useRef< HTMLElement>(null);
@@ -821,8 +821,8 @@ function Dock({ active, side = false, select }: {
     select(id);
   };
 
-  return <nav ref={nav} className={side ? "gd-dock gd-dock-side" : "gd-dock gd-dock-bottom"}
-    aria-label={side ? "Workspace shortcuts" : "Workspace views"}>
+  return <nav ref={nav} className={top ? "gd-dock gd-dock-top" : side ? "gd-dock gd-dock-side" : "gd-dock gd-dock-bottom"}
+    aria-label="Vistas del panel">
     <span ref={marker} className="gd-dock-indicator" aria-hidden="true" />
     {views.map(({ id, label, short, icon: Icon }) => (
       <a href={`#${id}`} key={id} aria-label={label} aria-current={active === id ? "page" : undefined} onClick={event => onSelect(event, id)}>
@@ -834,6 +834,78 @@ function Dock({ active, side = false, select }: {
     ))}
   </nav>;
 }
+
+
+/* ---------- Estilo sobrio: superficies lisas, sin cristal ni efectos ---------- */
+const sobrioStyles = `
+.gd-app.gd-sobrio {
+  --gd-ink: #1f2328; --gd-muted: #5f6670; --gd-line: #e2e0db; --gd-grid: #e7e5e0; --gd-rim: #e2e0db;
+  --gd-edge-light: transparent; --gd-edge-shade: transparent; --gd-gloss: transparent; --gd-frame: transparent;
+  --gd-rail: #ffffff; --gd-card: #ffffff; --gd-card-light: transparent; --gd-raised: #ffffff; --gd-inner: #f6f5f2;
+  --gd-surface: #ffffff; --gd-track: #ebe9e4; --gd-primary: #1f2328; --gd-primary-ink: #ffffff;
+  --gd-pick: #1f2328; --gd-pick-ink: #ffffff; --gd-coral: #b3401f; --gd-teal: #1f6f50; --gd-ochre: #9a6400;
+  --gd-graph-ink: #4b525b; --gd-focus: #1f6f50; --gd-dark-shadow: 0 0 0;
+  background: #f4f3ef; font-family: "Geist Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-weight: 450; font-size: 13.5px;
+}
+.gd-app.gd-sobrio[data-theme="dark"] {
+  --gd-ink: #e8e6e1; --gd-muted: #a19d95; --gd-line: #33363b; --gd-grid: #2c2f33; --gd-rim: #33363b;
+  --gd-rail: #1d1f22; --gd-card: #1d1f22; --gd-raised: #1d1f22; --gd-inner: #25282c; --gd-surface: #1d1f22;
+  --gd-track: #2f3236; --gd-primary: #e8e6e1; --gd-primary-ink: #16181a; --gd-pick: #e8e6e1; --gd-pick-ink: #16181a;
+  --gd-coral: #ec8b6b; --gd-teal: #6cc59e; --gd-ochre: #e0b05a; --gd-graph-ink: #c9c5bd; --gd-focus: #6cc59e;
+  background: #16181a;
+}
+.gd-sobrio::before, .gd-sobrio .gd-background, .gd-sobrio .gd-orb, .gd-sobrio .gd-ask, .gd-sobrio .gd-logo,
+.gd-sobrio .gd-dock-side, .gd-sobrio .gd-dock-bottom, .gd-sobrio .gd-metric-icon { display: none; }
+.gd-sobrio .gd-surround { inline-size: min(calc(100% - 40px), 1320px); padding-block: 14px 20px; }
+.gd-sobrio .gd-top, .gd-sobrio .gd-stage, .gd-sobrio .gd-panel, .gd-sobrio .gd-metric, .gd-sobrio .gd-summary,
+.gd-sobrio .gd-dialog, .gd-sobrio .gd-lane, .gd-sobrio .gd-work-item {
+  backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; background: var(--gd-card);
+  border: 1px solid var(--gd-line);
+}
+.gd-sobrio .gd-top { grid-template-columns: auto minmax(0, 1fr) auto; border-radius: 8px; min-block-size: 52px; padding: 6px 8px 6px 16px; }
+.gd-sobrio .gd-brand strong { font-size: 14px; letter-spacing: 0; font-weight: 650; }
+.gd-sobrio .gd-brand small { font-size: 11.5px; }
+.gd-sobrio .gd-stage { background: transparent; border: 0; border-radius: 0; }
+.gd-sobrio .gd-stage-wrap { margin-block-start: 0; }
+.gd-sobrio .gd-stage-scroll { block-size: auto; overflow: visible; padding: 22px 0 8px; }
+.gd-sobrio .gd-view-head { margin-block-end: 14px; }
+.gd-sobrio .gd-view-head h1 { font-size: 21px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.2; }
+.gd-sobrio .gd-view-head p { font-size: 13px; margin-block-start: 3px; }
+.gd-sobrio .gd-panel, .gd-sobrio .gd-metric, .gd-sobrio .gd-summary { border-radius: 8px; }
+.gd-sobrio .gd-summary { background: transparent; border: 0; padding: 0; gap: 12px; }
+.gd-sobrio .gd-panel-head h2 { font-size: 13.5px; font-weight: 650; letter-spacing: 0; }
+.gd-sobrio .gd-metric { min-block-size: 0; gap: 4px; }
+.gd-sobrio .gd-metric-head { font-size: 12px; font-weight: 500; color: var(--gd-muted); }
+.gd-sobrio .gd-metric-value, .gd-sobrio .gd-balance-number { letter-spacing: -0.02em; font-weight: 650; }
+.gd-sobrio .gd-metric-value { font-size: 24px; }
+.gd-sobrio .gd-balance-number { font-size: 34px; }
+.gd-sobrio .gd-metric[data-tone="teal"] { background: var(--gd-card); color: var(--gd-ink); border-color: var(--gd-line); --gd-muted: #5f6670; --gd-teal: #1f6f50; --gd-coral: #b3401f; }
+.gd-sobrio[data-theme="dark"] .gd-metric[data-tone="teal"] { --gd-muted: #a19d95; --gd-teal: #6cc59e; --gd-coral: #ec8b6b; }
+.gd-sobrio .gd-primary, .gd-sobrio .gd-secondary, .gd-sobrio .gd-period, .gd-sobrio .gd-period button,
+.gd-sobrio .gd-icon-button, .gd-sobrio .gd-search, .gd-sobrio .gd-filter, .gd-sobrio .gd-status, .gd-sobrio .gd-unit { border-radius: 6px; }
+.gd-sobrio .gd-icon-button { min-inline-size: 36px; min-block-size: 36px; background: transparent; }
+.gd-sobrio .gd-dock-top {
+  position: static; translate: none; display: flex; gap: 2px; padding: 0; background: transparent; border: 0;
+  box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; justify-self: center; overflow-x: auto; max-inline-size: 100%;
+}
+.gd-sobrio .gd-dock-top a { min-block-size: 36px; padding: 0 12px; border-radius: 6px; font-weight: 550; font-size: 12.5px; color: var(--gd-muted); }
+.gd-sobrio .gd-dock-top a svg { display: none; }
+.gd-sobrio .gd-dock-top .gd-dock-text { display: inline; }
+.gd-sobrio .gd-dock-top .gd-dock-short { display: none; }
+.gd-sobrio .gd-dock-top a[aria-current="page"] { color: var(--gd-ink); }
+.gd-sobrio .gd-dock-top a:not([aria-current="page"]):hover { background: var(--gd-inner); color: var(--gd-ink); }
+.gd-sobrio .gd-dock-top .gd-dock-indicator { background: var(--gd-inner); box-shadow: none; border-radius: 6px; }
+.gd-sobrio .gd-footer { padding: 18px 2px 0; }
+.gd-sobrio .gd-footer > * { background: none; padding: 0; color: var(--gd-muted); font-weight: 500; font-size: 11.5px; }
+.gd-sobrio .gd-table-scroll th { background: var(--gd-inner); font-weight: 600; }
+.gd-sobrio .gd-streams, .gd-sobrio .gd-lane { background: var(--gd-inner); }
+.gd-sobrio .gd-stack-bar i:first-child { background: var(--gd-series); }
+@media (max-width: 760px) {
+  .gd-sobrio .gd-top { grid-template-columns: 1fr; }
+  .gd-sobrio .gd-dock-top { justify-self: start; }
+}
+`;
 
 function Dialog({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
   const ref = useRef< HTMLDialogElement>(null);
@@ -1333,8 +1405,12 @@ function alertasDe(data: DashboardData): Alerta[] {
   });
   (data.recomendaciones ?? []).filter(h => h.nivel === "critico").forEach(h =>
     alertas.push({ id: `r-${h.granja}`, tone: "coral", texto: `${h.nombre}: ${h.motivos[0] ?? "crítico"}` }));
-  (data.silos ?? []).forEach(g => g.silos.filter(x => x.estado === "critico").forEach(x =>
-    alertas.push({ id: `s-${g.granja}-${x.silo}`, tone: "coral", texto: `${g.nombre}: silo ${x.silo} vacío en ${Math.max(0, Math.round(x.dias_hasta_vacio ?? 0))} días` })));
+  // Silos: una sola alerta con el total, el detalle está en la vista «Silos».
+  const criticos = (data.silos ?? []).flatMap(g => g.silos.filter(x => x.estado === "critico").map(() => g.nombre));
+  if (criticos.length) {
+    const granjasCrit = [...new Set(criticos)];
+    alertas.push({ id: "silos", tone: "coral", texto: `${criticos.length} silo${criticos.length > 1 ? "s" : ""} se vacía${criticos.length > 1 ? "n" : ""} en 2 días o menos (${granjasCrit.slice(0, 3).join(", ")}${granjasCrit.length > 3 ? "…" : ""})` });
+  }
   (data.programados ?? []).filter(p => p.estado === "fallido").forEach(p =>
     alertas.push({ id: `p-${p.id}`, tone: "coral", texto: `Programado n.º ${p.id} no creado` }));
   return alertas;
@@ -1640,7 +1716,7 @@ function OperationsView({ work, inspect }: { work: WorkItem[]; inspect: (item: W
 gsap.registerPlugin(useGSAP);
 
 const views = [
-  { id: "command", label: "Centro de mando", short: "Mando", icon: LayoutDashboard, description: "Kilos pedidos, recordatorios y lo que necesita atención.", prompt: "Enséñame lo que necesita atención." },
+  { id: "command", label: "Resumen", short: "Resumen", icon: LayoutDashboard, description: "Informe del día, kilos pedidos, recordatorios y lo que necesita atención.", prompt: "Enséñame lo que necesita atención." },
   { id: "trends", label: "Tendencias", short: "Tendencias", icon: TrendingUp, description: "Cuántos kilos se piden y de qué tipo de granja.", prompt: "¿Cómo van los pedidos este mes?" },
   { id: "farms", label: "Granjas", short: "Granjas", icon: Sprout, description: "Lotes, silos y etapa de cada granja vigente.", prompt: "¿En qué etapa va cada granja?" },
   { id: "silos", label: "Silos", short: "Silos", icon: Warehouse, description: "Nivel de cada silo, cuándo se vacía, espacio libre previsto y qué pedir.", prompt: "¿Qué silos se quedan sin pienso?" },
@@ -1690,8 +1766,6 @@ function GlassyDashboard({
   loading = false,
   error = null,
   onRefresh,
-  backgroundImage = defaultPhoto,
-  backgroundCredit = backgroundImage === defaultPhoto ? { label: "Foto: Unsplash", href: "https://unsplash.com" } : undefined,
   workspaceName = "VALL COMPANYS",
   panelFrost = 12,
   initialTheme = "light",
@@ -1797,16 +1871,12 @@ function GlassyDashboard({
     ...work.map(item => [item.id, item.name, item.tool, item.owner, item.status, item.timestamp]),
   ]);
 
-  return <div className="gd-app" data-theme={theme} ref={root} style={{ "--gd-panel-frost": Math.max(0, Math.min(36, panelFrost)) + "px" } as CSSProperties}>
-    <style>{dashboardStyles}{extraStyles}</style>
-    <img className="gd-background" src={backgroundImage} alt="" aria-hidden="true" fetchPriority="high" />
+  return <div className="gd-app gd-sobrio" data-theme={theme} ref={root} style={{ "--gd-panel-frost": Math.max(0, Math.min(36, panelFrost)) + "px" } as CSSProperties}>
+    <style>{dashboardStyles}{extraStyles}{sobrioStyles}</style>
     <div className="gd-surround">
       <header className="gd-top">
-        <div className="gd-brand"><span className="gd-logo" aria-hidden="true"><svg viewBox="0 0 28 28" fill="none"><path d="m5 22 7.4-16h3.2L23 22h-4l-5-11.4L9 22H5Z" fill="currentColor"/><path d="M10 18h8l1.4 3h-10.8l1.4-3Z" fill="currentColor"/></svg></span>
-          <div><strong>{workspaceName}</strong><small>Panel en vivo</small></div></div>
-        <button type="button" className="gd-ask" aria-label={"Buscar en " + workspaceName} onClick={() => setModal("search")}>
-          <span className="gd-orb" aria-hidden="true" /><span className="gd-prompt" key={view}>{current.prompt}</span><Search aria-hidden="true" className="gd-ask-search" />
-        </button>
+        <div className="gd-brand"><div><strong>Granjas</strong><small>Seguimiento de pedidos y explotaciones</small></div></div>
+        <Dock active={active} top select={selectView} />
         <div className="gd-top-actions">
           {onRefresh && <button type="button" className={"gd-icon-button" + (loading ? " gd-spin" : "")} title="Actualizar datos" aria-label="Actualizar datos" onClick={onRefresh}>
             <RefreshCw aria-hidden="true" />
@@ -1822,7 +1892,6 @@ function GlassyDashboard({
       </header>
 
       <div className="gd-stage-wrap">
-        <Dock active={active} side select={selectView} />
         <main className="gd-stage">
           <div className="gd-stage-scroll" ref={scrollArea}>
             <header className="gd-view-head">
@@ -1831,7 +1900,7 @@ function GlassyDashboard({
                 <p>{current.description}</p>
               </div>
               <div className="gd-view-actions">
-                {view !== "operations" && <div className="gd-period" role="group" aria-label="Periodo">
+                {view !== "operations" && view !== "silos" && <div className="gd-period" role="group" aria-label="Periodo">
                   {periods.map(item => <button type="button" key={item.id} aria-pressed={item.id === period} onClick={() => setPeriod(item.id)}>{item.label}</button>)}
                 </div>}
                 {(view === "operations" || view === "trends") && <button type="button" className="gd-primary gd-export" onClick={view === "operations" ? downloadWork : downloadReport}>
@@ -1850,10 +1919,9 @@ function GlassyDashboard({
             </div>
           </div>
         </main>
-        <Dock active={active} select={selectView} />
       </div>
-      <footer className="gd-footer"><span data-live="true">{data.actualizado ? `Datos de Brain · ${timeFmt.format(data.actualizado)}` : "Sin datos todavía"}</span>{backgroundCredit &&
-        <a href={backgroundCredit.href} target="_blank" rel="noreferrer">{backgroundCredit.label}<ArrowUpRight aria-hidden="true" /></a>}
+      <footer className="gd-footer"><span data-live="true">{data.actualizado ? `Datos de Brain actualizados a las ${timeFmt.format(data.actualizado)}` : "Sin datos todavía"}</span>
+        <span>Stock de silos y fichajes: datos simulados</span>
       </footer>
     </div>
 
