@@ -5,7 +5,11 @@ Ejecutar: python3 -m unittest tests.test_fecha_entrega
 
 import unittest
 from datetime import datetime
-from zoneinfo import ZoneInfo
+
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # Python 3.8 has no zoneinfo
+    raise unittest.SkipTest("zoneinfo requiere Python 3.9 o superior")
 
 from PedidoPienso.PedidoPiensoAgent import PedidoPiensoAgent, fecha_entrega
 from PedidoPienso.test_validate_pedido import brain_madres, pedido

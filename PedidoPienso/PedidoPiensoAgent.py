@@ -882,27 +882,48 @@ class PedidoPiensoAgent:
         voz = f"Pedido de {_fmt_kg(total)} kilos para la granja {pedido['Granja']}. ¿Lo confirmo?"
         return texto, voz
 
+    @staticmethod
+    def _lineas_compactas(pedido):
+        """«CC-21 1500 kg silo 1; CC-31 14000 kg silos 1, 2 y 3» y el total.
+        Agrupa por pienso para que quepa en la pantalla del reloj."""
+        orden, kilos, silos = [], {}, {}
+        for linea in pedido["Lineas"]:
+            pienso = linea["Pienso"]
+            if pienso not in kilos:
+                orden.append(pienso)
+                kilos[pienso], silos[pienso] = 0.0, []
+            for reparto in linea["LineasPienso"]:
+                kilos[pienso] += _parse_kilos(reparto["Kilos"]) or 0
+                if reparto["Silo"] not in silos[pienso]:
+                    silos[pienso].append(reparto["Silo"])
+        partes = []
+        for pienso in orden:
+            lista = silos[pienso]
+            if len(lista) == 1:
+                donde = f"silo {lista[0]}"
+            else:
+                donde = "silos " + ", ".join(lista[:-1]) + f" y {lista[-1]}"
+            partes.append(f"{pienso} {_fmt_kg(kilos[pienso])} kg {donde}")
+        return "; ".join(partes), sum(kilos.values())
+
     def _resumen_pedidos(self, pedidos):
         """Resumen corto de las entregas en que se parte un pedido grande."""
-        bloques = []
-        total = 0.0
-        for indice, pedido in enumerate(pedidos, 1):
-            kilos = 0.0
-            partes = []
-            for linea in pedido["Lineas"]:
-                for reparto in linea["LineasPienso"]:
-                    kg = _parse_kilos(reparto["Kilos"]) or 0
-                    kilos += kg
-                    partes.append(f"{linea['Pienso']} {_fmt_kg(kg)} kg silo {reparto['Silo']}")
-            total += kilos
-            bloques.append(f"{indice}) {_fmt_kg(kilos)} kg ({', '.join(partes)})")
-        granja = pedidos[0]["Granja"]
-        texto = (
-            f"Lo parto en {len(pedidos)} pedidos para la granja {granja}. "
-            + " ".join(bloques)
-            + f" Total {_fmt_kg(total)} kg. ¿Lo confirmo?"
-        )
-        voz = f"Lo parto en {len(pedidos)} pedidos, {_fmt_kg(total)} kilos. ¿Lo confirmo?"
+        compactos = [self._lineas_compactas(p) for p in pedidos]
+        total = sum(kg for _, kg in compactos)
+        fechas = {p.get("FechaPedido") for p in pedidos}
+        fecha = fechas.pop() if len(fechas) == 1 else ""
+        fecha_txt = f", entrega {fecha[6:8]}/{fecha[4:6]}" if len(fecha) == 8 else ""
+        n = len(pedidos)
+        cabecera = f"Granja {pedidos[0]['Granja']}{fecha_txt}. "
+
+        if len({texto for texto, _ in compactos}) == 1:
+            texto_lineas, kg = compactos[0]
+            texto = f"{cabecera}Lo parto en {n} pedidos iguales de {_fmt_kg(kg)} kg: {texto_lineas}."
+        else:
+            bloques = " ".join(f"{i}) {t} ({_fmt_kg(kg)} kg)." for i, (t, kg) in enumerate(compactos, 1))
+            texto = f"{cabecera}Lo parto en {n} pedidos: {bloques}"
+        texto += f" Total {_fmt_kg(total)} kg. ¿Lo confirmo?"
+        voz = f"Lo parto en {n} pedidos, {_fmt_kg(total)} kilos en total. ¿Lo confirmo?"
         return texto, voz
 
     # ------------------------------------------------------------------
