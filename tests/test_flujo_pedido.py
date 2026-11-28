@@ -155,6 +155,20 @@ class FlujoTest(unittest.TestCase):
         self.assertIn("no está vigente", r["reply"])
         self.assertEqual(self.brain.creados, [])
 
+    def test_info_granja_engorde_al_validarla(self):
+        r1 = turno(self.brain, None, "granja los olivos", llm("PP_CAPTURE", pedido("los olivos"), "¿Qué pienso?"))
+        self.assertTrue(r1["reply"].startswith("Los Olivos va por la etapa 3 (CC-31). Quedan 20000 kg previstos."))
+        self.assertIn("¿Qué pienso?", r1["reply"])
+        # El turno siguiente, con la misma granja, ya no lo repite.
+        p = r1["agent_state"]["ModelParms"]["Pedido"][0]
+        r2 = turno(self.brain, r1["agent_state"], "crecimiento", llm("PP_CAPTURE", p, "¿Cuántos kilos?"))
+        self.assertNotIn("etapa", r2["reply"])
+
+    def test_info_granja_no_se_muestra_si_hay_error(self):
+        r = turno(self.brain, None, "x", llm("PP_CAPTURE", pedido("can roig")))
+        self.assertNotIn("etapa", r["reply"])
+        self.assertIn("no está vigente", r["reply"])
+
     def test_granja_desconocida_pide_aclaracion(self):
         r = turno(self.brain, None, "granja la luna", llm("PP_CAPTURE", pedido("la luna")))
         self.assertIn("No encuentro la granja", r["reply"])
