@@ -13,7 +13,7 @@ Disseny «Nit»: fons negre càlid, tinta crema i un únic accent taronja. Nomé
 | Xat | Missatges propis clars a la dreta, respostes grises a l'esquerra |
 | Alarma | Camp taronja a pantalla completa, hora enorme, missatge i «PWR cerrar» |
 
-Lliscar al menú obre el xat. BOOT + PWR esborra el xat (i torna al menú).
+Lliscar al menú obre el xat. **Lliscar amunt dos cops des del missatge més recent torna al menú sense esborrar res** (el primer només avisa: «Arriba otra vez: menú»; lliscar cap avall mostra missatges més antics). BOOT + PWR esborra el xat (i torna al menú).
 
 ## Decisions de disseny
 - Plans de color sense vores, ombres ni píndoles; la separació és un petit canvi de to.
