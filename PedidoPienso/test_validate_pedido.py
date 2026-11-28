@@ -674,15 +674,6 @@ class ValidatePedidoTest(unittest.TestCase):
         self.assertEqual(self.agent.chatGPTResponse["ModelParms"]["Validado"], "Si")
         self.assert_intacto()
 
-    def test_no_implementa_el_resto_del_agente(self):
-        agent = self.preparar(brain_madres())
-        with self.assertRaises(NotImplementedError):
-            agent.validateResponse()
-        with self.assertRaises(NotImplementedError):
-            agent.processResponse()
-        with self.assertRaises(NotImplementedError):
-            agent.createPedido({})
-
     def test_lista_de_un_elemento_devuelve_un_pedido(self):
         resultado = self.validar(brain_madres(), [pedido()])
         self.assertTrue(resultado["ok"])
