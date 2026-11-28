@@ -22,3 +22,6 @@ Thumbs.db
 
 # Dashboard: pedidos registrados en local
 dashboard/data/
+
+# Panel React: dependencias de Node (el build va a dashboard/static/glass/)
+dashboard-ui/node_modules/

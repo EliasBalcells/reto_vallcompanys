@@ -104,6 +104,34 @@ class ApiTest(unittest.TestCase):
         self.assertEqual([s["silo"] for s in olivos["silos"]], ["1", "2"])
         self.assertEqual(olivos["lotes"][0]["lote"], "03")
 
+    def test_panel_glass_se_sirve_compilado(self):
+        r = self.client.get("/dashboard/glass/")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn(b'<div id="root">', r.data)
+        r.close()
+        # Los assets cuelgan de la misma ruta (Vite compila con base /dashboard/glass/).
+        self.assertEqual(self.client.get("/dashboard/glass/fondo-campo.jpg").status_code, 200)
+        self.assertEqual(self.client.get("/dashboard/glass/no-existe.js").status_code, 404)
+
+    def test_api_recordatorios_devuelve_los_pendientes(self):
+        falso = mock.Mock()
+        falso.json.return_value = {"reminders": [
+            {"reminder_id": 78, "scheduled_at": "2026-11-28T19:18:00", "status": "pending", "text": "", "tone": "tono1", "extra": "x"},
+            "basura",
+        ]}
+        with mock.patch("dashboard.datos.requests.get", return_value=falso) as get:
+            r = self.client.get("/dashboard/api/recordatorios")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["recordatorios"], [
+            {"reminder_id": "78", "scheduled_at": "2026-11-28T19:18:00", "status": "pending", "text": "", "tone": "tono1"}])
+        self.assertEqual(get.call_args.kwargs["params"]["include_closed"], 0)
+
+    def test_api_recordatorios_si_brain_falla_no_tumba_el_panel(self):
+        with mock.patch("dashboard.datos.requests.get", side_effect=OSError("sin red")):
+            r = self.client.get("/dashboard/api/recordatorios")
+        self.assertEqual(r.status_code, 502)
+        self.assertEqual(r.get_json()["recordatorios"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
