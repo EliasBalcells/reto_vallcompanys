@@ -9,6 +9,7 @@ except ImportError:  # Python 3.8
     ZoneInfo = None
 
 from PedidoPienso.matching import match_granja, match_pienso, match_silo, normalize
+from common.brain_cache import cached_brain_api
 
 
 # Salida siempre posible (regla 10), aunque el LLM no la detecte.
@@ -500,9 +501,17 @@ class PedidoPiensoAgent:
         "PP_EXIT",
     }
 
+    # Lecturas a Brain que se cachean unos segundos y se precargan en segundo plano.
+    LECTURAS_BRAIN = (
+        "get_farms", "get_farm", "get_farm_lots", "get_farm_silos",
+        "get_farm_program", "get_piensos",
+    )
+
     def __init__(self, payload, brain_api, logger=None):
         self.payload = payload or {}
-        self.brain_api = brain_api
+        self.brain_api = cached_brain_api(
+            brain_api, reads=self.LECTURAS_BRAIN, writes=("create_pedido",)
+        )
         self.logger = logger
 
         self.userMessageText = (self.payload.get("user_text") or "").strip()
@@ -512,6 +521,30 @@ class PedidoPiensoAgent:
         # Programa, catálogo y listas ya pedidos en este turno. Un agente atiende
         # un solo turno, así que la caché no se arrastra a la petición siguiente.
         self._consultas_turno = {}
+        self._precalentar_brain()
+
+    def _precalentar_brain(self):
+        """Pide a Brain, mientras el LLM piensa, lo que este turno va a necesitar."""
+        api = self.brain_api
+        if not hasattr(api, "prefetch"):
+            return
+        api.prefetch("get_farms", vigente_only=False)
+        api.prefetch("get_piensos")
+        try:
+            pedidos = self.prevState["ModelParms"]["Pedido"]
+            for pedido in pedidos if isinstance(pedidos, list) else []:
+                partes = _partir_granja(pedido.get("Granja"))
+                if partes:
+                    self._precalentar_granja(partes[0])
+        except (KeyError, TypeError, AttributeError):
+            pass
+
+    def _precalentar_granja(self, codigo):
+        """Las cuatro consultas de una granja, en paralelo en vez de una tras otra."""
+        api = self.brain_api
+        if codigo and hasattr(api, "prefetch"):
+            for nombre in ("get_farm", "get_farm_lots", "get_farm_silos", "get_farm_program"):
+                api.prefetch(nombre, codigo)
 
     def run(self):
         raise NotImplementedError("app.py debe orquestar el flujo del agente.")
@@ -788,6 +821,7 @@ class PedidoPiensoAgent:
             self._nombres_granja = {_texto(f.get("Granja")): _texto(f.get("Nombre")) for f in farms}
             if res["status"] == "ok":
                 pedido["Granja"] = res["value"]
+                self._precalentar_granja(res["value"])
             elif res["status"] == "ambiguous":
                 nombres = {_texto(f.get("Granja")): _texto(f.get("Nombre")) for f in farms}
                 ops = ", ".join(f"{c} {nombres.get(c, '')}".strip() for c in res["candidates"])
@@ -1198,6 +1232,7 @@ class PedidoPiensoAgent:
                 "Granja",
             )
         codigo_granja = partes[0]
+        self._precalentar_granja(codigo_granja)
 
         lineas = pedido.get("Lineas", [])
         if lineas is None:

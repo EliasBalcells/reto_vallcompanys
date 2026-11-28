@@ -73,6 +73,25 @@ python scripts/prova_agent.py farms        # granjas reales de este reloj
 
 La integración continua ejecuta los tests en Python 3.8 y 3.12 ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)).
 
+## Rendimiento (el «pensando»)
+
+La espera se reparte entre el LLM de Brain (~3 s, no es nuestro), la transcripción y la voz (de Brain) y las lecturas de datos a Brain (~0,45 s cada una). PedidoPienso hacía 5 o 6 seguidas.
+
+[`common/brain_cache.py`](common/brain_cache.py) reduce la parte nuestra sin tocar `app.py`:
+- **Precarga**: mientras el LLM piensa, el agente ya pide a Brain, en paralelo, las granjas, los piensos y los datos de la granja del turno.
+- **Caché de 30 s** para esas lecturas; cualquier escritura (crear pedido o recordatorio, cancelar) la vacía, así que una lectura nunca es anterior al último cambio de este backend.
+- Los fallos nunca se cachean: si la precarga falla, el agente repite la lectura y ve el error como antes.
+
+Medido contra el Brain real (mediana de 3 ejecuciones):
+
+| | Antes | Después |
+|---|---|---|
+| PedidoPienso, primer turno | 5,2 s | 3,0 s |
+| PedidoPienso, segundo turno | 5,2 s | 4,0 s |
+| Recordatorios, confirmar | 3,3 s | 2,9 s |
+
+Se desactiva con la variable de entorno `BRAIN_PREFETCH=0`. Los tests de `tests/` y de la validación de PedidoPienso la desactivan, porque comprueban cada lectura contra un Brain falso; la caché tiene sus propios tests (`tests/test_brain_cache.py`).
+
 ## Guion de demo (5 minutos)
 
 1. **Recordatorio**: BOOT, «avísame dentro de dos minutos», BOOT; confirmar con «sí». A los dos minutos suena la alarma; PWR la cierra.
@@ -89,7 +108,8 @@ Las granjas dependen del reloj (`python scripts/prova_agent.py farms`).
 | `app.py`, `call_LLM.py`, `config.py` | Servidor Flask y configuración (plantilla) |
 | `Recordatorios/` | Agente, validación, flujos de cancelar y reprogramar, tests |
 | `PedidoPienso/` | Agente, matching y validaciones de negocio |
-| `tests/` | Tests de flujo, matching, fecha de entrega, división y piensos secundarios |
+| `common/` | Caché y precarga de las lecturas a Brain |
+| `tests/` | Tests de flujo, matching, fecha de entrega, división, piensos secundarios y caché |
 | `scripts/` | Pruebas contra el backend sin reloj y guiones de conversación |
 | `watch_chatbot/` | Firmware del reloj (interfaz opcional) |
 
