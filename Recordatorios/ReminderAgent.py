@@ -7,35 +7,34 @@ import copy
 from datetime import datetime
 
 from . import messages, reminder_queries as queries
+from .cancel_flow import CancelFlowMixin
 from .constants import (
     AGENT_NAME,
     DEFAULT_TONE,
     EXIT_PHRASES,
     EXIT_STATES,
-    AFFIRMATIVE,
-    FETCH_LIMIT,
+    FLOW_KEYS,
     INFO_STATES,
-    KEY_CANCEL_CANDIDATES,
-    KEY_CANCEL_TARGET,
     MAX_LISTED,
-    NEGATIVE,
     STATE_CANCEL,
     STATE_CAPTURE,
     STATE_CONFIRM,
     STATE_CREATE,
     STATE_EXIT,
+    STATE_RESCHEDULE,
     STATE_WAITING,
     VALID_STATES,
     VALID_TONES,
 )
-from .reminder_state import default_reminder, default_state, normalize_response
+from .reminder_state import default_reminder, default_state, default_target, normalize_response
+from .reschedule_flow import RescheduleFlowMixin
 from .text_utils import normalize_phrase
 from .validation import MISSING_BOTH, reminder_key, validate_reminder
 
 GREETING = "Hola. Dime que recordatorio quieres crear o consultar."
 
 
-class ReminderAgent:
+class ReminderAgent(CancelFlowMixin, RescheduleFlowMixin):
     AGENT_NAME = AGENT_NAME
     EXIT_STATES = EXIT_STATES
     INFO_STATES = INFO_STATES
@@ -125,12 +124,27 @@ class ReminderAgent:
         parms["Estado"] = state
         parms["Validado"] = validated
 
-    def _finish_task(self, message, voice=None):
+    def _finish_task(self, message, voice=None, reset=True):
+        """Return to idle. `reset` also clears the fields of the finished task."""
         self._set_state(STATE_WAITING)
+        if reset:
+            parms = self._parms()
+            parms["Reminder"] = default_reminder()
+            parms["Target"] = default_target()
         self.set_message(message, voice)
 
-    def _show_summary(self):
-        self.set_message(*messages.summary(self._parms()["Reminder"]))
+    def _has_duplicate(self, reminder):
+        """True if another active reminder is at the same time (best effort)."""
+        try:
+            return queries.has_reminder_at(self.brain_api, reminder["Fecha"], reminder["Hora"])
+        except Exception:
+            self._log_error("Could not check for duplicate reminders")
+            return False
+
+    def _show_summary(self, check_duplicate=False):
+        reminder = self._parms()["Reminder"]
+        duplicate = check_duplicate and self._has_duplicate(reminder)
+        self.set_message(*messages.summary(reminder, self.now().date(), duplicate))
 
     # ------------------------------------------------------------------
     # validateResponse: the state machine
@@ -143,16 +157,17 @@ class ReminderAgent:
         proposed = parms["Estado"]
 
         previous_parms = previous.get("ModelParms") or {}
-        in_cancel_flow = previous_parms.get("Estado") == STATE_CANCEL and bool(
-            previous_parms.get(KEY_CANCEL_TARGET) or previous_parms.get(KEY_CANCEL_CANDIDATES)
+        previous_state = previous_parms.get("Estado")
+        in_flow = previous_state in FLOW_KEYS and any(
+            previous_parms.get(key) for key in FLOW_KEYS[previous_state]
         )
 
-        # During a cancellation a plain "no" is answered by the code, not the LLM.
-        if self._user_wants_exit() or (proposed in EXIT_STATES and not in_cancel_flow):
+        # Inside a cancel/move flow a plain "no" is answered by the code, not the LLM.
+        if self._user_wants_exit() or (proposed in EXIT_STATES and not in_flow):
             parms["Estado"] = STATE_EXIT
-        elif in_cancel_flow:
-            parms["Estado"] = STATE_CANCEL
-        elif proposed in INFO_STATES or proposed == STATE_CANCEL:
+        elif in_flow:
+            parms["Estado"] = previous_state
+        elif proposed in INFO_STATES or proposed in (STATE_CANCEL, STATE_RESCHEDULE):
             return
         else:
             self._validate_capture(previous_parms, proposed)
@@ -189,7 +204,7 @@ class ReminderAgent:
                 self.set_message(messages.ASK_CHANGE)
         else:
             self._set_state(STATE_CONFIRM, validated="Si")
-            self._show_summary()
+            self._show_summary(check_duplicate=True)
 
     # ------------------------------------------------------------------
     # processResponse: side effects
@@ -204,6 +219,8 @@ class ReminderAgent:
             self.handle_info_state()
         elif state == STATE_CANCEL:
             self.handle_cancel_state()
+        elif state == STATE_RESCHEDULE:
+            self.handle_reschedule_state()
         elif state == STATE_CREATE:
             self._create_confirmed_reminder()
 
@@ -225,7 +242,7 @@ class ReminderAgent:
             self.set_message(*messages.CREATE_FAILED)
             return
 
-        self._finish_task(*messages.created(reminder))
+        self._finish_task(*messages.created(reminder, self.now().date()), reset=False)
         if self.should_end_conversation_after_create(created):
             self.end_conversation()
 
@@ -253,90 +270,11 @@ class ReminderAgent:
             items = queries.fetch_active(self.brain_api, MAX_LISTED)
         except Exception:
             self._log_error("Could not list reminders")
-            self._finish_task(messages.LIST_FAILED)
+            self._finish_task(messages.LIST_FAILED, reset=False)
             return
 
         if not items:
-            self._finish_task(messages.NO_REMINDERS)
+            self._finish_task(messages.NO_REMINDERS, reset=False)
             return
         shown = queries.numbered(items[:MAX_LISTED])
-        self._finish_task(*messages.listing(len(items), shown))
-
-    # ------------------------------------------------------------------
-    # Optional: cancel a reminder (find it, confirm, cancel)
-    # ------------------------------------------------------------------
-    def handle_cancel_state(self):
-        previous = self._previous_parms()
-        pending = previous.get(KEY_CANCEL_TARGET)
-        if isinstance(pending, dict) and pending.get("id"):
-            self._answer_cancel_confirmation(pending)
-        else:
-            self._find_reminder_to_cancel(previous.get(KEY_CANCEL_CANDIDATES) or [])
-
-    def _answer_cancel_confirmation(self, pending):
-        answer = normalize_phrase(self.userMessageText)
-        if answer in NEGATIVE:
-            self._finish_task(messages.CANCEL_ABORTED)
-            return
-        if answer not in AFFIRMATIVE:
-            self._ask_cancel_confirmation(pending)
-            return
-
-        try:
-            response = self.brain_api["cancel_reminder"](pending["id"])
-            if not (response or {}).get("updated", True):
-                raise ValueError("Brain did not update the reminder")
-        except Exception:
-            self._log_error("Could not cancel the reminder")
-            self._ask_cancel_confirmation(pending, messages.CANCEL_FAILED_PREFIX)
-            return
-
-        self._finish_task(messages.CANCELLED)
-        self.end_conversation()
-
-    def _find_reminder_to_cancel(self, previous_candidates):
-        try:
-            items = queries.fetch_active(self.brain_api, FETCH_LIMIT)
-        except Exception:
-            self._log_error("Could not list reminders")
-            self._finish_task(messages.LIST_FAILED)
-            return
-        if not items:
-            self._finish_task(messages.NO_REMINDERS)
-            return
-
-        target, matches, candidates = None, None, items
-        if previous_candidates:
-            # The user saw a numbered list: "the second one" refers to it.
-            by_id = {str(r.get("reminder_id")): r for r in items}
-            listed = [by_id[c["id"]] for c in previous_candidates if c.get("id") in by_id]
-            target = queries.pick_by_ordinal(self.userMessageText, listed)
-            candidates = listed or items
-
-        if target is None:
-            matches = queries.filter_by_fields(candidates, self._parms()["Reminder"])
-            if matches is not None and len(matches) == 1:
-                target = matches[0]
-            elif matches is None and len(candidates) == 1:
-                target = candidates[0]
-
-        if target is not None:
-            self._ask_cancel_confirmation(
-                {"id": str(target.get("reminder_id")), "label": queries.label(target)}
-            )
-        elif matches:
-            self._ask_which_to_cancel(matches, messages.INTRO_MANY_MATCHES)
-        elif matches is not None:
-            self._ask_which_to_cancel(items, messages.INTRO_NO_MATCH)
-        else:
-            self._ask_which_to_cancel(items, messages.INTRO_ALL)
-
-    def _ask_which_to_cancel(self, items, intro):
-        self._set_state(STATE_CANCEL)
-        self._parms()[KEY_CANCEL_CANDIDATES] = queries.candidate_refs(items)
-        self.set_message(*messages.ask_which(intro, queries.numbered(items[:MAX_LISTED])))
-
-    def _ask_cancel_confirmation(self, pending, prefix=""):
-        self._set_state(STATE_CANCEL)
-        self._parms()[KEY_CANCEL_TARGET] = pending
-        self.set_message(*messages.confirm_cancel(pending["label"], prefix))
+        self._finish_task(*messages.listing(len(items), shown), reset=False)

@@ -10,7 +10,10 @@ Branca: `feat/recordatorios`. Fitxers que toquem: `Recordatorios/ReminderAgent.p
 | `constants.py` | Estats, tons, frases de sortida/confirmació, límits |
 | `validation.py` | `validate_reminder` (data, hora, futur, to) i `reminder_key` |
 | `reminder_state.py` | Estat per defecte i normalització de la resposta de l'LLM |
-| `reminder_queries.py` | Llistar actius, etiquetes, ordinals i filtres per cancel·lar |
+| `reminder_queries.py` | Llistar actius, etiquetes, ordinals, filtres i detecció de duplicats |
+| `cancel_flow.py` | Flux de cancel·lació (mixin) |
+| `reschedule_flow.py` | Flux de reprogramació (mixin) |
+| `flow_common.py` | Cerca/tria del recordatori, comú a cancel·lar i reprogramar |
 | `datetime_utils.py`, `text_utils.py` | Utilitats pures de data/hora i text |
 | `messages.py` | Missatges d'usuari (castellà) |
 | `tests/` | Tests unitaris sense xarxa (`unittest`) |
@@ -97,6 +100,14 @@ Frases breus (`Message_text`) i veu encara més curta (`Message_voice`). Resum t
 5. Tests unitaris i repàs de les 6 regles obligatòries.
 6. Commit i PR a `main`.
 7. Opcionals: naturals → consulta → cancel·lació.
+
+## Fase 4: extres (fets)
+
+- **Reprogramar** (`REM_RESCHEDULE`): crea el nou i després cancel·la l'antic, amb confirmació.
+- **Avís de duplicat**: avisa si ja hi ha una alarma a la mateixa hora.
+- **Veu natural**: la veu diu «mañana a las 10:00»; la pantalla manté el format compacte.
+
+Resum complet del treball: [RESUM_TREBALL.md](RESUM_TREBALL.md).
 
 ## Checklist regles obligatòries
 
