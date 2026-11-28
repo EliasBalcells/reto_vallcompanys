@@ -130,6 +130,28 @@ Dentro de PedidoPienso, sin tocar el pedido en curso:
 - El parte junta incidencias y bajas del libro sanitario, el tiempo de hoy y mañana, los pedidos programados y los creados hoy.
 - Panel: `/dashboard/api/tiempo` y `/dashboard/api/parte`.
 
+## Recomendaciones y avisos (funcionalidad adicional)
+
+Dentro de PedidoPienso: el reloj dice qué granja necesita qué, de más a menos urgente. Solo sugiere, nunca crea nada.
+
+| Di al reloj | Responde |
+|---|---|
+| «¿Qué me recomiendas hoy?» / «¿Hay algún aviso?» / «¿Qué debería pedir?» | «Can Rovira (crítico): stock para unos 3 días. Sugiero pedir 11.000 kg de CM-40 al silo 3. El Encinar (revisar): …» |
+| «¿Hay que pedir en Los Almendros?» | El detalle de esa granja, con el tiempo si hay alerta |
+
+| Nivel | Cuándo |
+|---|---|
+| crítico | stock para 3 días o menos, o bajas por encima de lo normal |
+| revisar | stock para 6 días o menos, o incidencia sanitaria abierta |
+| puede avanzar | la etapa actual está completa y toca el pienso siguiente |
+| bloqueada | sin lote activo: no se puede pedir |
+| al día | no se menciona |
+
+- Lo decide el código (`PedidoPienso/recomendaciones.py`); el LLM solo interpreta la pregunta. El pedido sugerido pasa por `validatePedido`, así que cumple las mismas reglas que uno dictado.
+- **Stock simulado** (`PedidoPienso/stock.py`): Brain no da el nivel de los silos, así que se inventa en la base local (`brain_local`). Cada silo arranca con un nivel repetible y baja cada día según los animales vivos (2,4 kg por animal de engorde, 3,0 de madres). Las respuestas lo dicen: «Stock simulado».
+- **Escritura doble:** al crear un pedido, primero se crea en Brain y solo si Brain lo acepta se apunta la entrega en el stock local. Si falla lo local, el pedido ya está creado y solo queda un aviso en el log.
+- Panel: `/dashboard/api/recomendaciones`.
+
 ## Panel web de pedidos
 
 Con `app.py` en marcha, abre **http://127.0.0.1:5000/dashboard** (o la URL de ngrok + `/dashboard`).
