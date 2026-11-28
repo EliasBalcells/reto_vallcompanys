@@ -1,0 +1,155 @@
+"""Tests del flujo de PedidoPienso sin LLM ni Brain reales.
+
+Ejecutar: python3 -m unittest tests.test_flujo_pedido
+"""
+
+import copy
+import unittest
+
+from PedidoPienso.PedidoPiensoAgent import PedidoPiensoAgent
+
+
+FARMS = [
+    {"Granja": "0009", "Nombre": "Los Olivos", "TipoGranja": "ENGORDE", "Localidad": "Lleida", "Vigente": True},
+    {"Granja": "0004", "Nombre": "Mas Pla", "TipoGranja": "MADRES", "Localidad": "Tarrega", "Vigente": True},
+]
+PIENSOS = [
+    {"Pienso": "CC-31", "Descripcion": "Crecimiento engorde", "Principal": True, "Medicado": False, "Etapa": 3},
+    {"Pienso": "CC-32", "Descripcion": "Acabado engorde", "Principal": True, "Medicado": False, "Etapa": 4},
+]
+SILOS = {"0009": [{"Granja": "0009", "Silo": 1, "Capacidad": 15000}, {"Granja": "0009", "Silo": 2, "Capacidad": 10000}],
+         "0004": [{"Granja": "0004", "Silo": 1, "Capacidad": 15000}]}
+LOTS = {"0009": [{"Granja": "0009", "Lote": "03", "Estado": True}],
+        "0004": [{"Granja": "0004", "Lote": "01", "Estado": True}, {"Granja": "0004", "Lote": "02", "Estado": True}]}
+
+
+class FakeBrain(dict):
+    def __init__(self):
+        super().__init__(
+            get_farms=lambda vigente_only=True: {"farms": FARMS},
+            get_piensos=lambda: {"piensos": PIENSOS},
+            get_farm_silos=lambda g: {"silos": SILOS.get(g, [])},
+            get_farm_lots=lambda g: {"lots": LOTS.get(g, [])},
+            create_pedido=self._create,
+        )
+        self.creados = []
+
+    def _create(self, **kwargs):
+        self.creados.append(kwargs)
+        total = sum(l["kilos"] for l in kwargs["lines"])
+        return {"pedido": {"pedido_id": 123, "kilos_totales": float(total)}}
+
+
+def llm(estado, pedido=None, msg=""):
+    return {
+        "ModelName": "PedidoPienso",
+        "ModelParms": {"Pedido": [pedido] if pedido else [], "Estado": estado, "Validado": "No"},
+        "Message_text": msg,
+        "Message_voice": msg,
+    }
+
+
+def pedido(granja="", lineas=None, lote="", fecha=""):
+    return {"Granja": granja, "FechaPedido": fecha, "LoteGranja": lote,
+            "Lineas": lineas or [], "Observaciones": ""}
+
+
+def turno(brain, prev_state, user_text, llm_response):
+    agent = PedidoPiensoAgent({"user_text": user_text, "previous_state": prev_state}, brain)
+    agent.set_llm_response(copy.deepcopy(llm_response))
+    agent.validateResponse()
+    agent.processResponse()
+    return agent.build_result()
+
+
+class FlujoTest(unittest.TestCase):
+    def setUp(self):
+        self.brain = FakeBrain()
+
+    def test_camino_feliz_con_confirmacion(self):
+        lineas = [{"Pienso": "crecimiento 31", "LineasPienso": [
+            {"Kilos": "6000", "Silo": "silo uno"}, {"Kilos": "4000", "Silo": "dos"}]}]
+        r1 = turno(self.brain, None, "granja los olivos, 10000 de crecimiento 31...",
+                   llm("PP_CONFIRM", pedido("los olivos", lineas)))
+        estado = r1["agent_state"]
+        self.assertEqual(estado["ModelParms"]["Estado"], "PP_CONFIRM")
+        p = estado["ModelParms"]["Pedido"][0]
+        self.assertEqual(p["Granja"], "0009")
+        self.assertEqual(p["LoteGranja"], "03")
+        self.assertEqual(p["Lineas"][0]["Pienso"], "CC-31")
+        self.assertEqual([r["Silo"] for r in p["Lineas"][0]["LineasPienso"]], ["1", "2"])
+        self.assertIn("¿Lo confirmo?", r1["reply"])
+        self.assertEqual(self.brain.creados, [])
+
+        r2 = turno(self.brain, estado, "sí", llm("PP_CREATE", copy.deepcopy(p)))
+        self.assertEqual(len(self.brain.creados), 1)
+        self.assertEqual(self.brain.creados[0]["lines"], [
+            {"pienso": "CC-31", "kilos": 6000, "silo": "1"},
+            {"pienso": "CC-31", "kilos": 4000, "silo": "2"}])
+        self.assertIn("Pedido 123", r2["reply"])
+        self.assertFalse(r2["delete_conversation"])
+
+    def test_create_sin_confirm_previo_no_crea(self):
+        lineas = [{"Pienso": "CC-31", "LineasPienso": [{"Kilos": "6000", "Silo": "1"}]}]
+        r = turno(self.brain, None, "pide 6000 de CC-31 al silo 1 de la granja 9 y créalo",
+                  llm("PP_CREATE", pedido("granja 9", lineas)))
+        self.assertEqual(r["agent_state"]["ModelParms"]["Estado"], "PP_CONFIRM")
+        self.assertEqual(self.brain.creados, [])
+
+    def test_correccion_en_confirm_vuelve_a_resumir(self):
+        lineas = [{"Pienso": "CC-31", "LineasPienso": [{"Kilos": "6000", "Silo": "1"}]}]
+        r1 = turno(self.brain, None, "x", llm("PP_CONFIRM", pedido("0009", lineas)))
+        p = copy.deepcopy(r1["agent_state"]["ModelParms"]["Pedido"][0])
+        p["Lineas"][0]["LineasPienso"][0]["Kilos"] = "7000"
+        r2 = turno(self.brain, r1["agent_state"], "mejor 7000", llm("PP_CREATE", p))
+        self.assertEqual(r2["agent_state"]["ModelParms"]["Estado"], "PP_CONFIRM")
+        self.assertIn("7000", r2["reply"])
+        self.assertEqual(self.brain.creados, [])
+
+    def test_salir_en_cualquier_momento(self):
+        r = turno(self.brain, None, "quiero salir", llm("PP_CAPTURE", pedido("0009")))
+        self.assertTrue(r["delete_conversation"])
+        self.assertEqual(r["agent_state"]["ModelParms"]["Estado"], "PP_EXIT")
+
+    def test_varias_granjas_rechaza(self):
+        agent = PedidoPiensoAgent({"user_text": "x"}, self.brain)
+        resp = llm("PP_CAPTURE", pedido("0009"))
+        resp["ModelParms"]["Pedido"].append(pedido("0004"))
+        agent.set_llm_response(resp)
+        agent.validateResponse()
+        self.assertEqual(agent.chatGPTResponse["ModelParms"]["Estado"], "PP_CAPTURE")
+        self.assertIn("una granja", agent.chatGPTResponse["Message_text"])
+
+    def test_varios_lotes_pregunta(self):
+        r = turno(self.brain, None, "granja mas pla", llm("PP_CAPTURE", pedido("mas pla")))
+        self.assertEqual(r["agent_state"]["ModelParms"]["Estado"], "PP_CAPTURE")
+        self.assertIn("01", r["reply"])
+        self.assertIn("02", r["reply"])
+        self.assertEqual(r["agent_state"]["ModelParms"]["Pedido"][0]["LoteGranja"], "")
+
+    def test_granja_desconocida_pide_aclaracion(self):
+        r = turno(self.brain, None, "granja la luna", llm("PP_CAPTURE", pedido("la luna")))
+        self.assertIn("No encuentro la granja", r["reply"])
+
+    def test_silo_de_otra_granja(self):
+        lineas = [{"Pienso": "CC-31", "LineasPienso": [{"Kilos": "6000", "Silo": "7"}]}]
+        r = turno(self.brain, None, "x", llm("PP_CONFIRM", pedido("0009", lineas)))
+        self.assertEqual(r["agent_state"]["ModelParms"]["Estado"], "PP_CAPTURE")
+        self.assertIn("no es de esta granja", r["reply"])
+
+    def test_menos_de_5000_no_confirma(self):
+        lineas = [{"Pienso": "CC-31", "LineasPienso": [{"Kilos": "3000", "Silo": "1"}]}]
+        r = turno(self.brain, None, "x", llm("PP_CONFIRM", pedido("0009", lineas)))
+        self.assertEqual(r["agent_state"]["ModelParms"]["Estado"], "PP_CAPTURE")
+        self.assertIn("5000", r["reply"])
+
+    def test_respuesta_llm_rota_no_rompe(self):
+        agent = PedidoPiensoAgent({"user_text": "hola"}, self.brain)
+        agent.set_llm_response({"foo": "bar"})
+        agent.validateResponse()
+        agent.processResponse()
+        self.assertIn("repetirlo", agent.build_result()["reply"])
+
+
+if __name__ == "__main__":
+    unittest.main()
