@@ -49,12 +49,28 @@ export default function App() {
       ]);
       const failures = [pedidos, granjas, recordatorios].flatMap(r => r.status === "rejected" ? [String(r.reason?.message ?? r.reason)] : []);
       setData(previous => ({
+        ...previous,
         pedidos: pedidos.status === "fulfilled" ? pedidos.value.pedidos ?? [] : previous.pedidos,
+        programados: pedidos.status === "fulfilled" ? pedidos.value.programados ?? [] : previous.programados,
         granjas: granjas.status === "fulfilled" ? granjas.value.granjas ?? [] : previous.granjas,
         recordatorios: recordatorios.status === "fulfilled" ? recordatorios.value.recordatorios ?? [] : previous.recordatorios,
         actualizado: failures.length < 3 ? new Date() : previous.actualizado,
       }));
       setError(failures.length ? failures.join("; ") : null);
+      // Libro sanitario, tiempo, consumo, informe y recomendaciones: secundarios.
+      // Llegan después y, si alguno falla, el resto del panel sigue igual.
+      const [sanidad, tiempo, consumo, parte, recomendaciones] = await Promise.allSettled([
+        load("sanidad", controller.signal), load("tiempo", controller.signal), load("consumo", controller.signal),
+        load("parte", controller.signal), load("recomendaciones", controller.signal),
+      ]);
+      setData(previous => ({
+        ...previous,
+        sanidad: sanidad.status === "fulfilled" ? sanidad.value.granjas ?? [] : previous.sanidad,
+        tiempo: tiempo.status === "fulfilled" ? tiempo.value.granjas ?? [] : previous.tiempo,
+        consumo: consumo.status === "fulfilled" ? consumo.value.granjas ?? [] : previous.consumo,
+        informe: parte.status === "fulfilled" ? parte.value.texto ?? null : previous.informe,
+        recomendaciones: recomendaciones.status === "fulfilled" ? recomendaciones.value.hallazgos ?? [] : previous.recomendaciones,
+      }));
     } finally {
       signal?.removeEventListener("abort", abort);
       setLoading(false);
