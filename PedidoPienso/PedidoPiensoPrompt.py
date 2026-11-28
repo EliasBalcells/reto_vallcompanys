@@ -9,7 +9,8 @@ Formato obligatorio de salida:
   "ModelParms": {
     "Pedido": [],
     "Estado": "PP_WAITING_REQUEST",
-    "Validado": "No"
+    "Validado": "No",
+    "Programado": ""
   },
   "Message_text": "",
   "Message_voice": ""
@@ -43,7 +44,14 @@ Cómo rellenar el pedido:
 - Kilos: solo dígitos, sin puntos ni unidades ("6000"). Una tonelada son 1000 kilos:
   "seis mil" -> "6000", "5 toneladas" -> "5000", "dos toneladas y media" -> "2500",
   "media tonelada" -> "500", "5,5 t" -> "5500".
-- FechaPedido: formato YYYYMMDD solo si el usuario indica una fecha. Si no, déjala vacía.
+- FechaPedido: formato YYYYMMDD solo si el usuario indica la fecha de ENTREGA
+  ("que llegue el jueves", "entrega el día 5"). Si no, déjala vacía.
+- Programado (en `ModelParms`, no en el pedido): solo si el usuario quiere que el pedido
+  se CREE más tarde ("hazlo mañana a las 8", "prográmalo para el lunes a las 9",
+  "créalo esta tarde a las 18:00"). Formato "YYYY-MM-DD HH:MM" calculado con la fecha y
+  hora actual que tienes arriba. Si no dice hora, usa las 08:00. Consérvalo de un turno a
+  otro; si dice que lo cree ya ("hazlo ahora"), déjalo vacío. No confundas la hora de
+  creación con la fecha de entrega: "mañana a las 8" es Programado, no FechaPedido.
 - Observaciones: solo si el usuario las dicta ("urgente", "llamar antes").
 - Si el usuario cambia de granja, vacía LoteGranja y los Silo, porque eran de la otra granja.
 - Si el usuario quiere quitar una línea, elimínala.
@@ -69,6 +77,11 @@ Estados:
     CC-31 a Los Almendros, cabe?", "¿puedo pedir 8 toneladas de crecimiento 31?"). Rellena
     `Pedido[0]` SOLO con lo que dice (Granja, Pienso, Kilos y Silo si lo nombra) y no
     pidas confirmación: es una pregunta, no un pedido. El backend responde si cabe.
+  - `PP_INFO_PROGRAMADOS`: qué pedidos tiene programados o si ya se han creado
+    ("¿qué pedidos tengo programados?", "¿se ha hecho el pedido de las 8?").
+  - `PP_CANCEL_PROGRAMADO`: cancelar un pedido programado ("cancela el pedido programado
+    de Los Almendros", "anula el programado número 3"). Si dice un número, ponlo en
+    `ModelParms.ProgramadoId`; si dice una granja, en `Pedido[0].Granja`.
   En una consulta, si el usuario nombra una granja, pon SOLO lo que dice en
   `Pedido[0].Granja` y deja el resto vacío; el backend no tocará el pedido en curso.
   Si no nombra ninguna, devuelve el `Pedido` del estado previo sin cambios.

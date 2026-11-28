@@ -92,6 +92,16 @@ Medido contra el Brain real (mediana de 3 ejecuciones):
 
 Se desactiva con la variable de entorno `BRAIN_PREFETCH=0`. Los tests de `tests/` y de la validación de PedidoPienso la desactivan, porque comprueban cada lectura contra un Brain falso; la caché tiene sus propios tests (`tests/test_brain_cache.py`).
 
+## Pedidos programados
+
+«Ocho mil de CC-31 en el silo 1 para Los Almendros, **créalo mañana a las 8**». El pedido se valida y se confirma ahora («Lo crearé el dom 29/11 a las 08:00. ¿Lo programo?»), y `app.py` lo crea solo a esa hora.
+
+- A la hora programada se **vuelve a validar**. Si ya no cumple las reglas, no se crea y queda como «No creado» con el motivo.
+- Si el usuario no dio fecha de entrega, se calcula desde el momento de creación (corte de las 13:00).
+- Por voz: «¿qué pedidos tengo programados?», «cancela el programado de Los Almendros» o «cancela el programado número 2».
+- Brain no avisa al reloj cuando se crea. El resultado se ve en el panel (`/dashboard`, sección «Programados») y al preguntarlo por voz.
+- El planificador solo corre con `python app.py`, y los programados se guardan en `dashboard/data/programados.sqlite3` de **ese** ordenador. Si el servidor está apagado a la hora programada, el pedido se crea en cuanto vuelva a arrancar.
+
 ## Panel web de pedidos
 
 Con `app.py` en marcha, abre **http://127.0.0.1:5000/dashboard** (o la URL de ngrok + `/dashboard`).
