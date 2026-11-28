@@ -94,7 +94,7 @@ class AgenteTest(unittest.TestCase):
         with mock.patch.object(tiempo, "prevision", prevision_falsa({"SEGOVIA": helada})):
             r = turno(self.brain, en_curso, "¿cómo está todo?", llm("PP_INFO_PARTE"))
         texto = r["reply"]
-        self.assertTrue(texto.startswith("Parte del día. Sanidad: 1 incidencia abierta (Los Almendros)."))
+        self.assertTrue(texto.startswith("Informe de las granjas. Sanidad: 1 incidencia abierta (Los Almendros)."))
         self.assertIn("Tiempo: Mañana helada en El Encinar (Segovia)", texto)
         self.assertIn("1 pedido programado; el próximo, Can Rovira", texto)
         self.assertEqual(r["agent_state"]["ModelParms"]["Pedido"][0]["Lineas"], lineas)
@@ -103,7 +103,7 @@ class AgenteTest(unittest.TestCase):
     def test_parte_tranquilo(self):
         with mock.patch.object(tiempo, "prevision", prevision_falsa({})):
             r = turno(self.brain, None, "dame el parte", llm("PP_INFO_PARTE"))
-        self.assertEqual(r["reply"], "Parte del día. Sanidad: sin incidencias. Tiempo: sin riesgo hoy ni mañana.")
+        self.assertEqual(r["reply"], "Informe de las granjas. Sanidad: sin incidencias. Tiempo: sin riesgo hoy ni mañana.")
         self.assertEqual(r["voice_reply"], "Todo en orden.")
 
 
@@ -146,11 +146,13 @@ class RedDeSeguridadParteTest(unittest.TestCase):
 
     def test_si_el_llm_lo_toma_por_saludo_se_da_el_parte(self):
         from PedidoPienso.PedidoPiensoAgent import pide_parte
-        for frase in ["¿Cómo está todo?", "dame el parte", "¿alguna novedad?", "¿cómo van las granjas?"]:
+        for frase in ["¿Cómo está todo?", "dame el parte", "¿alguna novedad?", "¿cómo van las granjas?",
+                      "Hazme un informe", "hazme un informe de las granjas", "prepárame el informe del día",
+                      "quiero un informe"]:
             self.assertTrue(pide_parte(frase), frase)
-        for frase in ["hola", "quiero un pedido", "¿cómo está Los Almendros de salud?"]:
+        for frase in ["hola", "quiero un pedido", "¿cómo está Los Almendros de salud?", "informa al veterinario"]:
             self.assertFalse(pide_parte(frase), frase)
         with mock.patch.object(tiempo, "prevision", prevision_falsa({})):
             r = turno(db.api(), None, "¿cómo está todo?",
                       llm("PP_WAITING_REQUEST", msg="Todo bien. ¿Quieres hacer un pedido?"))
-        self.assertTrue(r["reply"].startswith("Parte del día."))
+        self.assertTrue(r["reply"].startswith("Informe de las granjas."))

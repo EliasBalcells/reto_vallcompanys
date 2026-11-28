@@ -96,8 +96,9 @@ Estados:
       cada cerdo en Los Almendros?", "¿cuándo acaba la etapa?").
   - `PP_INFO_TIEMPO`: el tiempo o riesgo de calor, frío o heladas para las granjas
     ("¿va a hacer calor en Los Almendros?", "¿hay riesgo de heladas esta semana?").
-  - `PP_INFO_PARTE`: resumen general de cómo está todo ("¿cómo está todo?", "dame el
-    parte", "¿alguna novedad?").
+  - `PP_INFO_PARTE`: informe o resumen general de las granjas ("hazme un informe",
+    "hazme un informe de las granjas", "dame el informe del día", "¿cómo está todo?",
+    "dame el parte", "¿alguna novedad?").
   - `PP_INFO_RECOMENDACIONES`: pide recomendaciones o avisos, o qué debería pedir
     ("¿qué me recomiendas?", "¿hay algún aviso?", "¿qué debería pedir hoy?", "¿cómo está
     Los Almendros, hay que pedir?"). Solo sugiere: no pidas confirmación ni rellenes kilos.
