@@ -1055,6 +1055,24 @@ void scrollChatBy(int delta) {
     setStatusMessage("No hay historial", RGB565_YELLOW);
     return;
   }
+
+  // Swiping up past the newest message leaves the chat for the menu, but only
+  // on the second swipe (so browsing the history never exits by accident).
+  // The history is kept: any swipe from the menu opens it again.
+  static uint32_t lastExitHintMs = 0;
+  if (!homeScreenWanted() && delta < 0 && chatScrollOffset == 0) {
+    if (lastExitHintMs != 0 && (millis() - lastExitHintMs) < 4000) {
+      lastExitHintMs = 0;
+      chatRecentlyActive = false;
+      showIdlePrompt();
+    } else {
+      lastExitHintMs = millis();
+      markChatActivity();
+      setStatusMessage("Arriba otra vez: men\xC3\xBA", RGB565_YELLOW);
+    }
+    return;
+  }
+  lastExitHintMs = 0;
   markChatActivity();
 
   const int previousOffset = chatScrollOffset;
