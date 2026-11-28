@@ -84,6 +84,37 @@ def crear_blueprint(brain_api_factory, logger=None):
             salida.append(dict(datos, granja=farm["Granja"], nombre=farm.get("Nombre")))
         return jsonify({"granjas": salida})
 
+    @bp.route("/api/tiempo", methods=["GET"])
+    def api_tiempo():
+        """Alertas de calor, frío y helada (Open-Meteo) de las granjas vigentes, 3 días."""
+        from PedidoPienso import tiempo
+
+        api = brain_api_factory()
+        farms = [f for f in api["get_farms"]().get("farms") or [] if f.get("Vigente") is not False]
+        try:
+            tiempo.precargar([f.get("Localidad") for f in farms])
+        except Exception as exc:
+            return jsonify({"granjas": [], "error": str(exc)}), 502
+        salida = []
+        for farm in farms:
+            try:
+                prev = tiempo.prevision(farm.get("Localidad"), 3)
+                alertas = tiempo.alertas_granja(farm.get("Localidad"), 3)
+            except Exception:
+                prev, alertas = [], []
+            salida.append({"granja": farm["Granja"], "nombre": farm.get("Nombre"),
+                           "localidad": farm.get("Localidad"), "prevision": prev, "alertas": alertas})
+        return jsonify({"granjas": salida})
+
+    @bp.route("/api/parte", methods=["GET"])
+    def api_parte():
+        """El mismo parte del día que responde el reloj."""
+        from PedidoPienso.PedidoPiensoAgent import PedidoPiensoAgent
+
+        agente = PedidoPiensoAgent({"user_text": ""}, brain_api_factory(), logger)
+        texto, voz = agente._parte_del_dia()
+        return jsonify({"texto": texto, "voz": voz})
+
     @bp.route("/api/granjas", methods=["GET"])
     def api_granjas():
         try:
