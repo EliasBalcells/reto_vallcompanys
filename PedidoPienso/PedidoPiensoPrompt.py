@@ -40,8 +40,9 @@ Cómo rellenar el pedido:
   tal cual. Si el usuario dice algo nuevo, copia lo que dice tal cual ("los olivos",
   "granja 9", "crecimiento 31", "silo dos", "lote 3"). NO inventes ni conviertas
   códigos: el backend los resuelve con los datos oficiales.
-- Kilos: solo dígitos, sin puntos ni unidades ("6000"). "seis mil" -> "6000".
-  "tres toneladas" -> "3000".
+- Kilos: solo dígitos, sin puntos ni unidades ("6000"). Una tonelada son 1000 kilos:
+  "seis mil" -> "6000", "5 toneladas" -> "5000", "dos toneladas y media" -> "2500",
+  "media tonelada" -> "500", "5,5 t" -> "5500".
 - FechaPedido: formato YYYYMMDD solo si el usuario indica una fecha. Si no, déjala vacía.
 - Observaciones: solo si el usuario las dicta ("urgente", "llamar antes").
 - Si el usuario cambia de granja, vacía LoteGranja y los Silo, porque eran de la otra granja.
