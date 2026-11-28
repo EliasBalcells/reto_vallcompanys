@@ -212,6 +212,26 @@ def _limites_fila(fila):
     }
 
 
+def _fila_de_referencia(filas):
+    """Fila de la etapa de la que salen Prevista, Real y los desvíos.
+
+    Es la de mayor Real; si empatan, la primera. ``_limites_de_etapa`` y el
+    pendiente del mensaje informativo leen esta misma fila.
+    """
+    elegida = None
+    real_elegido = None
+    for fila in filas:
+        if not isinstance(fila, dict):
+            continue
+        limites = _limites_fila(fila)
+        if limites is None:
+            continue
+        if real_elegido is None or limites["real"] > real_elegido:
+            elegida = fila
+            real_elegido = limites["real"]
+    return elegida
+
+
 def _limites_de_etapa(filas):
     """Límites de una etapa que puede traer varias filas.
 
@@ -219,16 +239,14 @@ def _limites_de_etapa(filas):
     la etapa). Prevista y los desvíos salen de la fila que aporta ese Real.
     Los kilos de todos los piensos de la etapa se suman aparte, al pedido.
     """
-    elegido = None
-    for fila in filas:
-        if not isinstance(fila, dict):
-            continue
-        limites = _limites_fila(fila)
-        if limites is None:
-            continue
-        if elegido is None or limites["real"] > elegido["real"]:
-            elegido = limites
-    return elegido
+    fila = _fila_de_referencia(filas)
+    if fila is None:
+        return None
+    return _limites_fila(fila)
+
+
+# Marca de «no está en la caché del turno». None sería un valor válido.
+_SIN_CACHE = object()
 
 
 def _etapa_actual(por_etapa):
@@ -301,6 +319,9 @@ class PedidoPiensoAgent:
         self.prevState = self.load_previous_state()
         self.chatGPTResponse = self.prevState
         self.delete_conversation_requested = False
+        # Programa, catálogo y listas ya pedidos en este turno. Un agente atiende
+        # un solo turno, así que la caché no se arrastra a la petición siguiente.
+        self._consultas_turno = {}
 
     def run(self):
         raise NotImplementedError("app.py debe orquestar el flujo del agente.")
@@ -998,7 +1019,23 @@ class PedidoPiensoAgent:
             None,
         )
 
+    def _consulta_en_cache(self, clave):
+        cache = getattr(self, "_consultas_turno", None)
+        if not isinstance(cache, dict) or clave not in cache:
+            return _SIN_CACHE
+        return cache[clave]
+
+    def _guardar_consulta(self, clave, resultado):
+        """Guarda solo consultas correctas. Un fallo no se cachea: el turno puede reintentar."""
+        cache = getattr(self, "_consultas_turno", None)
+        if isinstance(cache, dict):
+            cache[clave] = resultado
+
     def _consultar_lista(self, nombre, clave, *args):
+        clave_cache = ("lista", nombre, args)
+        previa = self._consulta_en_cache(clave_cache)
+        if previa is not _SIN_CACHE:
+            return previa
         funcion = self._funcion_brain(nombre)
         if funcion is None:
             return None, self._fallo_consulta()
@@ -1011,9 +1048,15 @@ class PedidoPiensoAgent:
         valor = resultado[clave]
         if not isinstance(valor, list):
             return None, self._fallo_consulta()
-        return valor, None
+        correcto = (valor, None)
+        self._guardar_consulta(clave_cache, correcto)
+        return correcto
 
     def _consultar_programa(self, granja):
+        clave_cache = ("programa", granja)
+        previa = self._consulta_en_cache(clave_cache)
+        if previa is not _SIN_CACHE:
+            return previa
         funcion = self._funcion_brain("get_farm_program")
         if funcion is None:
             return None, self._fallo_consulta()
@@ -1028,7 +1071,9 @@ class PedidoPiensoAgent:
             return None, self._fallo_consulta()
         if not isinstance(programa.get("rows"), list):
             return None, self._fallo_consulta()
-        return programa, None
+        correcto = (programa, None)
+        self._guardar_consulta(clave_cache, correcto)
+        return correcto
 
     def _resolver_tipo(self, farm, programa):
         """Devuelve (tipo, conflicto).
@@ -1590,54 +1635,126 @@ class PedidoPiensoAgent:
     def infoGranja(self, granja):
         """Datos para el mensaje informativo de la granja (opcional 5).
 
-        TODO Persona 3: revisar o sustituir. Versión mínima que reutiliza los
-        helpers de validatePedido. Devuelve:
-          ENGORDE: {"tipo": "ENGORDE", "etapa": int, "pienso": str|None,
-                    "pendiente": float|None}   # pendiente = Prevista - Real (>= 0)
-          MADRES:  {"tipo": "MADRES", "silos": [(silo, pienso), ...]}
-          None si no se puede calcular.
-        """
-        programa, error = self._consultar_programa(granja)
-        if error:
-            return None
-        filas = self._filas_de_la_granja(programa.get("rows") or [], granja)
-        tipo = _texto(programa.get("program_type")).upper()
+        No lanza: si Brain falla o faltan datos, devuelve None y el turno sigue.
+        Reutiliza la caché de ``_consultar_programa`` y ``_consultar_lista``.
 
+        ENGORDE: {"tipo": "ENGORDE", "etapa": int, "pienso": str|None,
+                  "pendiente": float|None}
+            etapa: la misma que validatePedido (la más alta con Real > 0; si
+            todas están a 0, la 1).
+            pienso: el de esa etapa que el catálogo marca Principal y cuya
+            Etapa del catálogo es esa etapa, si además sale en el programa.
+            None si el catálogo no tiene un principal para la etapa.
+            pendiente: max(0, Prevista - Real) de la fila de referencia de la
+            etapa (la de mayor Real), la misma que usa validatePedido para
+            limitar los kilos. None si esa fila no se puede leer.
+        MADRES: {"tipo": "MADRES", "silos": [(silo, pienso), ...]}
+            El reparto sale de las filas del programa, no de get_farm_silos
+            (ese endpoint solo trae la capacidad).
+        El programa es de la granja, no del lote: varios lotes no cambian
+        la etapa ni el pendiente.
+        """
+        try:
+            return self._datos_info_granja(granja)
+        except Exception as exc:
+            self.log("infoGranja %s no disponible: %s", granja, exc)
+            return None
+
+    def _datos_info_granja(self, granja):
+        codigo = _texto(granja)
+        if not codigo:
+            return None
+        programa, error = self._consultar_programa(codigo)
+        if error or not isinstance(programa, dict):
+            return None
+        filas = self._filas_de_la_granja(programa.get("rows") or [], codigo)
+        tipo = _texto(programa.get("program_type")).upper()
         if tipo == "MADRES":
-            silos = sorted(
-                {(_entero(f.get("Silo")), _texto(f.get("Pienso"))) for f in filas if _entero(f.get("Silo")) is not None}
-            )
-            return {"tipo": "MADRES", "silos": silos}
+            return self._info_madres(filas)
         if tipo != "ENGORDE":
             return None
+        return self._info_engorde(filas)
 
+    def _info_madres(self, filas):
+        vistos = set()
+        silos = []
+        for fila in filas:
+            if not isinstance(fila, dict):
+                continue
+            numero = _entero(fila.get("Silo"))
+            pienso = _texto(fila.get("Pienso"))
+            if numero is None or not pienso:
+                continue
+            clave = (numero, pienso.casefold())
+            if clave in vistos:
+                continue
+            vistos.add(clave)
+            silos.append((numero, pienso))
+        if not silos:
+            return None
+        silos.sort(key=lambda par: (par[0], par[1].casefold()))
+        return {"tipo": "MADRES", "silos": silos}
+
+    def _info_engorde(self, filas):
         por_etapa = {}
         for fila in filas:
+            if not isinstance(fila, dict):
+                continue
             etapa = _entero(fila.get("Etapa"))
-            if etapa is not None:
-                por_etapa.setdefault(etapa, []).append(fila)
+            if etapa is None:
+                continue
+            por_etapa.setdefault(etapa, []).append(fila)
         if not por_etapa:
             return None
         actual = _etapa_actual(por_etapa)
         filas_actual = por_etapa.get(actual, [])
-
-        # Pienso principal de la etapa: el que el catálogo marca como Principal.
-        pienso = None
         piensos, error = self._consultar_lista("get_piensos", "piensos")
-        principales = {
-            _texto(p.get("Pienso")) for p in (piensos or []) if isinstance(p, dict) and p.get("Principal") is True
-        }
-        candidatos = [_texto(f.get("Pienso")) for f in filas_actual if _texto(f.get("Pienso"))]
-        for codigo in candidatos:
-            if codigo in principales:
-                pienso = codigo
-                break
-        if pienso is None and candidatos:
-            pienso = candidatos[0]
-
+        if error:
+            return None
+        pienso = self._pienso_principal_etapa(filas_actual, actual, piensos or [])
         limites = _limites_de_etapa(filas_actual)
-        pendiente = max(0.0, limites["prevista"] - limites["real"]) if limites else None
-        return {"tipo": "ENGORDE", "etapa": actual, "pienso": pienso, "pendiente": pendiente}
+        pendiente = None
+        if limites is not None:
+            pendiente = max(0.0, limites["prevista"] - limites["real"])
+        return {
+            "tipo": "ENGORDE",
+            "etapa": actual,
+            "pienso": pienso,
+            "pendiente": pendiente,
+        }
+
+    def _pienso_principal_etapa(self, filas, etapa, piensos):
+        """Código oficial del principal de la etapa, o None.
+
+        Tiene que estar en las filas de esta etapa y el catálogo tiene que
+        marcarlo Principal con esa misma Etapa. No se sustituye por otro
+        pienso de la etapa si no hay principal: un secundario no se anuncia
+        como principal. Si hay varios, se prefiere el de la fila de referencia
+        (la que aporta el pendiente).
+        """
+        indice = self._indice_piensos(piensos)
+
+        def oficial(codigo):
+            ficha = self._ficha_pienso(codigo, indice)
+            if not isinstance(ficha, dict) or ficha.get("Principal") is not True:
+                return None
+            if _entero(ficha.get("Etapa")) != etapa:
+                return None
+            codigo_oficial = _texto(ficha.get("Pienso"))
+            return codigo_oficial or None
+
+        referencia = _fila_de_referencia(filas)
+        if referencia is not None:
+            codigo = oficial(referencia.get("Pienso"))
+            if codigo:
+                return codigo
+        for fila in filas:
+            if not isinstance(fila, dict):
+                continue
+            codigo = oficial(fila.get("Pienso"))
+            if codigo:
+                return codigo
+        return None
 
     def handle_info_state(self, estado):
         model_parms = self.chatGPTResponse["ModelParms"]
