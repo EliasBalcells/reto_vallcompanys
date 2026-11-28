@@ -28,6 +28,49 @@ NO_SALIR_RE = re.compile(
 MSG_BRAIN_CAIDO = "No he podido consultar los datos. Repite el último dato."
 
 
+_UNIDAD_TONELADA = re.compile(r"\b(toneladas?|tn|tm|t)\b")
+_UNIDAD_KILO = re.compile(r"\b(kilos?|kilogramos?|kg|kgs)\b")
+
+
+def kilos_hablados(valor):
+    """Kilos a partir de lo que dice el usuario, o None si no se entiende.
+
+    «6000», «6.000», «seis mil», «5 toneladas», «5,5 t», «8 tn»,
+    «dos toneladas y media», «media tonelada», «tonelada y media».
+    Red de seguridad por si el LLM no convierte las unidades.
+    """
+    if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+        return valor
+    texto = _texto(valor).lower()
+    if not texto:
+        return None
+    # normalize() quita la puntuación: antes se resuelven los separadores.
+    # «6.000» es punto de millares; «5,5» o «5.5» es decimal.
+    texto = re.sub(r"(\d)\.(\d{3})\b", r"\1\2", texto)
+    texto = re.sub(r"(\d)[.,](\d)", r"\1xdecx\2", texto)
+    t = normalize(texto).replace("xdecx", ".")
+    factor = 1000 if _UNIDAD_TONELADA.search(t) else 1
+    t = _UNIDAD_TONELADA.sub(" ", _UNIDAD_KILO.sub(" ", t))
+    media = bool(re.search(r"\by media\b", t))
+    t = re.sub(r"\by media\b", " ", t)
+    if re.fullmatch(r"\s*(una?\s+)?media\s*", t):
+        return 500 if factor == 1000 else None
+    if factor == 1000 and not t.strip():
+        return 1500 if media else 1000  # «tonelada y media», «tonelada»
+    t = re.sub(r"\buna?\b", "1", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)(?: (mil))?", t)
+    if not m:
+        return None
+    numero = float(m.group(1))
+    if m.group(2):
+        numero *= 1000
+    if media:
+        numero += 0.5
+    kilos = numero * factor
+    return int(kilos) if float(kilos).is_integer() else kilos
+
+
 def quiere_salir(texto):
     """True si el texto del usuario pide salir del agente (regla 10)."""
     t = normalize(texto)
@@ -915,7 +958,7 @@ class PedidoPiensoAgent:
             if not linea["LineasPienso"]:
                 return f"¿Cuántos kilos de {linea['Pienso']} y en qué silo?"
             for reparto in linea["LineasPienso"]:
-                kilos = _parse_kilos(reparto["Kilos"].replace(".", ""))
+                kilos = kilos_hablados(reparto["Kilos"])
                 if kilos is None:
                     return f"¿Cuántos kilos de {linea['Pienso']}?"
                 reparto["Kilos"] = str(_kilos_salida(kilos))
