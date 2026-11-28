@@ -17,6 +17,7 @@ FARMS = [
 PIENSOS = [
     {"Pienso": "CC-31", "Descripcion": "Crecimiento engorde", "Principal": True, "Medicado": False, "Etapa": 3},
     {"Pienso": "CC-32", "Descripcion": "Acabado engorde", "Principal": True, "Medicado": False, "Etapa": 4},
+    {"Pienso": "CL-02", "Descripcion": "Lechones", "Principal": True, "Medicado": False, "Etapa": 1},
 ]
 SILOS = {"0009": [{"Granja": "0009", "Silo": 1, "Capacidad": 15000}, {"Granja": "0009", "Silo": 2, "Capacidad": 10000}],
          "0004": [{"Granja": "0004", "Silo": 1, "Capacidad": 15000}]}
@@ -168,6 +169,27 @@ class FlujoTest(unittest.TestCase):
         r = turno(self.brain, None, "x", llm("PP_CAPTURE", pedido("can roig")))
         self.assertNotIn("etapa", r["reply"])
         self.assertIn("no está vigente", r["reply"])
+
+    def test_sugiere_pienso_valido_si_no_toca(self):
+        lineas = [{"Pienso": "CL-02", "LineasPienso": [{"Kilos": "6000", "Silo": "1"}]}]
+        r = turno(self.brain, None, "x", llm("PP_CONFIRM", pedido("0009", lineas)))
+        self.assertEqual(r["agent_state"]["ModelParms"]["Estado"], "PP_CAPTURE")
+        self.assertIn("no está disponible en la granja-etapa actual", r["reply"])
+        self.assertIn("Puedes pedir CC-31 (hasta 30000 kg).", r["reply"])
+        # No se cambia el pienso por el usuario.
+        self.assertEqual(r["agent_state"]["ModelParms"]["Pedido"][0]["Lineas"][0]["Pienso"], "CL-02")
+        self.assertEqual(self.brain.creados, [])
+
+    def test_sugiere_kilos_que_faltan(self):
+        lineas = [{"Pienso": "CC-31", "LineasPienso": [{"Kilos": "3000", "Silo": "1"}]}]
+        r = turno(self.brain, None, "x", llm("PP_CONFIRM", pedido("0009", lineas)))
+        self.assertIn("Añade al menos 2000 kg.", r["reply"])
+
+    def test_sugiere_capacidad_de_silos(self):
+        lineas = [{"Pienso": "CC-31", "LineasPienso": [{"Kilos": "12000", "Silo": "2"}]}]
+        r = turno(self.brain, None, "x", llm("PP_CONFIRM", pedido("0009", lineas)))
+        self.assertIn("admite 10000 kg y el pedido lleva 12000. El resto puede ir al silo 1 (15000 kg libres).", r["reply"])
+        self.assertEqual(self.brain.creados, [])
 
     def test_granja_desconocida_pide_aclaracion(self):
         r = turno(self.brain, None, "granja la luna", llm("PP_CAPTURE", pedido("la luna")))

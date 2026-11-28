@@ -443,7 +443,7 @@ class PedidoPiensoAgent:
             if falta and resultado.get("campo") not in ("Granja", "LoteGranja"):
                 # Lo que falla es solo que el pedido está incompleto: pedimos el dato.
                 return self._capturar(None if self.chatGPTResponse["Message_text"] else falta)
-            return self._capturar(resultado["motivo"], resultado.get("voz"))
+            return self._capturar(*self._motivo_con_sugerencia(resultado, pedido))
         if falta:
             return self._capturar(None if self.chatGPTResponse["Message_text"] else falta)
 
@@ -661,7 +661,7 @@ class PedidoPiensoAgent:
         if not resultado["ok"]:
             parms["Estado"] = "PP_CAPTURE"
             parms["Validado"] = "No"
-            self.set_message(resultado["motivo"], resultado.get("voz"))
+            self.set_message(*self._motivo_con_sugerencia(resultado, pedido))
             return
 
         try:
@@ -1586,6 +1586,137 @@ class PedidoPiensoAgent:
             f"{nombre} va por la etapa {etapa}{pienso_txt}.{pendiente_txt}",
             f"{nombre}: etapa {etapa}{voz_pendiente}.",
         )
+
+    # ------------------------------------------------------------------
+    # Sugerencias al rechazar: decir qué sí vale. Nunca se cambia el pedido
+    # por el usuario; solo se le orienta (la guía prohíbe sustituir solo).
+    # ------------------------------------------------------------------
+    CODIGOS_PIENSO = {"pienso_etapa", "pienso_circuito", "pienso_no_permitido", "pienso_medicado"}
+
+    def _motivo_con_sugerencia(self, resultado, pedido):
+        motivo = resultado.get("motivo") or "El pedido no es válido."
+        voz = resultado.get("voz") or motivo
+        try:
+            extra, extra_voz = self._sugerencia(resultado.get("codigo"), pedido)
+        except Exception as exc:  # una sugerencia nunca debe romper el rechazo
+            self.log("sin sugerencia para %s: %s", resultado.get("codigo"), exc)
+            extra = extra_voz = None
+        if not extra:
+            return motivo, voz
+        # «Indica otro pienso.» sobra si ya decimos cuál vale.
+        for coletilla in (" Indica otro pienso.", " Corrige los kilos o el silo.", " Corrige los kilos."):
+            if motivo.endswith(coletilla):
+                motivo = motivo[: -len(coletilla)]
+                break
+        return f"{motivo} {extra}", f"{voz} {extra_voz or ''}".strip()
+
+    def _sugerencia(self, codigo, pedido):
+        granja = pedido.get("Granja")
+        if codigo in self.CODIGOS_PIENSO:
+            opciones = self.piensosPermitidos(granja)
+            if not opciones:
+                return None, None
+            if opciones["tipo"] == "MADRES":
+                reparto = ", ".join(f"silo {s} {p}" for s, p in opciones["silos"])
+                return f"En esta granja: {reparto}.", None
+            partes = [
+                f"{p} (hasta {_fmt_kg(k)} kg)" if k is not None else p
+                for p, k in opciones["piensos"]
+            ]
+            if not partes:
+                return None, None
+            primero = opciones["piensos"][0][0]
+            return f"Puedes pedir {' o '.join(partes)}.", f"Puedes pedir {primero}."
+
+        if codigo == "silo_capacidad":
+            silos = self.brain_api["get_farm_silos"](granja).get("silos") or []
+            capacidad = {_texto(s.get("Silo")): _numero(s.get("Capacidad")) or 0 for s in silos}
+            uso = {}
+            for l in pedido.get("Lineas", []):
+                for r in l.get("LineasPienso", []):
+                    uso[_texto(r.get("Silo"))] = uso.get(_texto(r.get("Silo")), 0) + (_parse_kilos(r.get("Kilos")) or 0)
+            llenos = [s for s, kg in uso.items() if kg > capacidad.get(s, 0)]
+            if not llenos:
+                return None, None
+            silo = llenos[0]
+            info = self.infoGranja(granja) or {}
+            if info.get("tipo") != "ENGORDE":
+                # En MADRES cada pienso va a su silo: no hay otro donde repartir.
+                return None, None
+            libres = [
+                f"{s} ({_fmt_kg(cap - uso.get(s, 0))} kg libres)"
+                for s, cap in capacidad.items()
+                if s != silo and cap - uso.get(s, 0) > 0
+            ]
+            if not libres:
+                return None, None
+            return f"El resto puede ir al silo {' o '.join(libres)}.", "Reparte el resto en otro silo."
+
+        if codigo in ("kilos_minimo", "kilos_maximo"):
+            total = sum(
+                _parse_kilos(r.get("Kilos")) or 0
+                for l in pedido.get("Lineas", []) for r in l.get("LineasPienso", [])
+            )
+            if codigo == "kilos_minimo":
+                faltan = KILOS_MINIMO_PEDIDO - total
+                return f"Añade al menos {_fmt_kg(faltan)} kg.", f"Faltan {_fmt_kg(faltan)} kilos."
+            sobran = total - KILOS_MAXIMO_PEDIDO
+            return f"Quita al menos {_fmt_kg(sobran)} kg.", f"Sobran {_fmt_kg(sobran)} kilos."
+        return None, None
+
+    def piensosPermitidos(self, granja):
+        """Qué piensos se pueden pedir ahora mismo en la granja, para sugerirlos.
+
+        TODO Persona 3: revisar. Reutiliza los helpers de validatePedido.
+          ENGORDE: {"tipo": "ENGORDE", "piensos": [(codigo, max_kg | None), ...]}
+                   etapa actual (principal) y, si ya se alcanzó su mínimo, la siguiente.
+                   max_kg = máximo de la etapa - Real. Sin medicados en la última etapa.
+          MADRES:  {"tipo": "MADRES", "silos": [(silo, pienso), ...]}
+        """
+        info = self.infoGranja(granja)
+        if not info:
+            return None
+        if info["tipo"] == "MADRES":
+            return {"tipo": "MADRES", "silos": info.get("silos") or []}
+
+        programa, error = self._consultar_programa(granja)
+        if error:
+            return None
+        por_etapa = {}
+        for fila in self._filas_de_la_granja(programa.get("rows") or [], granja):
+            etapa = _entero(fila.get("Etapa"))
+            if etapa is not None:
+                por_etapa.setdefault(etapa, []).append(fila)
+        if not por_etapa:
+            return None
+        actual = _etapa_actual(por_etapa)
+        siguiente = _etapa_siguiente(por_etapa, actual)
+        ultima = _ultima_etapa(por_etapa)
+
+        piensos, _ = self._consultar_lista("get_piensos", "piensos")
+        fichas = {_texto(p.get("Pienso")): p for p in (piensos or []) if isinstance(p, dict)}
+
+        etapas = [actual]
+        limites_actual = _limites_de_etapa(por_etapa.get(actual, []))
+        if siguiente is not None and limites_actual and not _menor(limites_actual["real"], limites_actual["minimo"]):
+            etapas.append(siguiente)
+
+        resultado = []
+        for etapa in etapas:
+            limites = _limites_de_etapa(por_etapa.get(etapa, []))
+            margen = max(0.0, limites["maximo"] - limites["real"]) if limites else None
+            if margen is not None and margen <= _TOLERANCIA_KG:
+                continue  # etapa ya llena
+            for fila in por_etapa.get(etapa, []):
+                codigo = _texto(fila.get("Pienso"))
+                ficha = fichas.get(codigo, {})
+                if not codigo or ficha.get("Principal") is False:
+                    continue
+                if etapa == ultima and ficha.get("Medicado") is True:
+                    continue
+                if codigo not in [c for c, _ in resultado]:
+                    resultado.append((codigo, margen))
+        return {"tipo": "ENGORDE", "piensos": resultado[:3]}
 
     def infoGranja(self, granja):
         """Datos para el mensaje informativo de la granja (opcional 5).
