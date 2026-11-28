@@ -72,6 +72,17 @@ def kilos_hablados(valor):
     return int(kilos) if float(kilos).is_integer() else kilos
 
 
+# Peticiones claras del parte del día. Red de seguridad por si el LLM las toma por un saludo.
+PARTE_RE = re.compile(
+    r"\b(como esta todo|como va todo|como van las granjas|como estan las granjas|dame el parte|"
+    r"el parte( del dia)?|alguna novedad|que novedades|novedades del dia|resumen del dia)\b"
+)
+
+
+def pide_parte(texto):
+    return bool(PARTE_RE.search(normalize(texto)))
+
+
 def quiere_salir(texto):
     """True si el texto del usuario pide salir del agente (regla 10)."""
     t = normalize(texto)
@@ -708,6 +719,8 @@ class PedidoPiensoAgent:
             estado = "PP_CAPTURE"
         if quiere_salir(self.userMessageText):
             estado = "PP_EXIT"
+        elif estado == "PP_WAITING_REQUEST" and pide_parte(self.userMessageText):
+            estado = "PP_INFO_PARTE"
 
         self.chatGPTResponse = {
             "ModelName": self.AGENT_NAME,
