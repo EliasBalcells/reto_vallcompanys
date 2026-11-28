@@ -2794,11 +2794,7 @@ class PedidoPiensoAgent:
             if res["ok"]:
                 silos = ", ".join(sorted({r["Silo"] for r in repartos}))
                 if isinstance(res["pedido"], list):
-                    n = len(res["pedido"])
-                    return (
-                        f"Sí, se parte en {n} pedidos: {_fmt_kg(total)} kg de {pienso} en {nombre}. No he creado nada.",
-                        f"Sí, se parte en {n} pedidos.",
-                    )
+                    return self._simulacion_partida(len(res["pedido"]), total, pienso, nombre)
                 return (
                     f"Sí, cabe: {_fmt_kg(total)} kg de {pienso} en el silo {silos} de {nombre}. No he creado nada.",
                     "Sí, cabe.",
@@ -2819,6 +2815,10 @@ class PedidoPiensoAgent:
             candidato = copy.deepcopy(pedido)
             candidato["Lineas"][0]["LineasPienso"][0]["Silo"] = _texto(s.get("Silo"))
             res = self._validar_simulado(candidato)
+            if res["ok"] and isinstance(res["pedido"], list):
+                # Más de 27000 kg: se parte en entregas. Listar silos sería decir
+                # que el pedido entero entra en cada uno.
+                return self._simulacion_partida(len(res["pedido"]), total, pienso, nombre)
             if res["ok"]:
                 caben.append(_texto(s.get("Silo")))
             else:
@@ -2838,6 +2838,13 @@ class PedidoPiensoAgent:
         return (
             f"No se puede: {_fmt_kg(total)} kg no caben en ningún silo (el mayor admite {_fmt_kg(mayor)} kg).",
             "No cabe en ningún silo.",
+        )
+
+    @staticmethod
+    def _simulacion_partida(n, total, pienso, nombre):
+        return (
+            f"Sí, se parte en {n} entregas: {_fmt_kg(total)} kg de {pienso} en {nombre}. No he creado nada.",
+            f"Sí, se parte en {n} entregas.",
         )
 
     def _validar_simulado(self, pedido):
