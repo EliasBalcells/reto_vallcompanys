@@ -217,3 +217,30 @@ class FlujoTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ResumenDivisionTest(unittest.TestCase):
+    def _pedido(self, lineas):
+        return {"Granja": "0001", "FechaPedido": "20261130", "LoteGranja": "03",
+                "Lineas": lineas, "Observaciones": ""}
+
+    def test_pedidos_iguales_en_una_frase(self):
+        mitad = [{"Pienso": "CC-21", "LineasPienso": [{"Kilos": 1500, "Silo": "1"}]},
+                 {"Pienso": "CC-31", "LineasPienso": [{"Kilos": 4500, "Silo": "1"}, {"Kilos": 4500, "Silo": "2"},
+                                                      {"Kilos": 5000, "Silo": "3"}]}]
+        agent = PedidoPiensoAgent({"user_text": "x"}, FakeBrain())
+        texto, voz = agent._resumen_pedidos([self._pedido(mitad), self._pedido(copy.deepcopy(mitad))])
+        self.assertEqual(
+            texto,
+            "Granja 0001, entrega 30/11. Lo parto en 2 pedidos iguales de 15500 kg: "
+            "CC-21 1500 kg silo 1; CC-31 14000 kg silos 1, 2 y 3. Total 31000 kg. ¿Lo confirmo?",
+        )
+        self.assertIn("2 pedidos", voz)
+
+    def test_pedidos_distintos_numerados(self):
+        a = [{"Pienso": "CC-31", "LineasPienso": [{"Kilos": 20000, "Silo": "1"}]}]
+        b = [{"Pienso": "CC-31", "LineasPienso": [{"Kilos": 8000, "Silo": "2"}]}]
+        agent = PedidoPiensoAgent({"user_text": "x"}, FakeBrain())
+        texto, _ = agent._resumen_pedidos([self._pedido(a), self._pedido(b)])
+        self.assertIn("1) CC-31 20000 kg silo 1 (20000 kg). 2) CC-31 8000 kg silo 2 (8000 kg).", texto)
+        self.assertIn("Total 28000 kg.", texto)
