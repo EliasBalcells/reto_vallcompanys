@@ -32,6 +32,14 @@ class MotorTest(unittest.TestCase):
     def nivel(self, **kw):
         return rec.analizar([ficha(**kw)])[0]["nivel"]
 
+    def test_la_voz_dice_el_motivo_y_el_texto_nombra_las_que_faltan(self):
+        h = rec.analizar([ficha("A", dias=1), ficha("B", dias=2), ficha("C", dias=4), ficha("D", dias=4),
+                          ficha("E", dias=5), ficha("F", dias=5)])
+        texto, voz = rec.resumen(h)
+        self.assertIn("A: stock para 1 día. B: stock para unos 2 días.", voz)
+        self.assertIn("Y 3 más: D, E y F.", texto)
+        self.assertEqual(rec.detalle(h[0])[1], "A: crítico, stock para 1 día.")
+
     def test_niveles_segun_stock(self):
         self.assertEqual(self.nivel(dias=2.0), rec.CRITICO)
         self.assertEqual(self.nivel(dias=5.0), rec.REVISAR)
@@ -56,7 +64,7 @@ class MotorTest(unittest.TestCase):
         texto, voz = rec.resumen(rec.analizar([ficha("Uno", dias=0.5), ficha("Dos", dias=20)]))
         self.assertIn("Uno (crítico): stock para menos de 1 día", texto)
         self.assertNotIn("Dos", texto)
-        self.assertEqual(voz, "1 crítica: Uno.")
+        self.assertEqual(voz, "1 crítica. Uno: stock para menos de 1 día.")
         self.assertEqual(rec.resumen(rec.analizar([ficha(dias=20)])), ("Todo al día: ninguna granja necesita pedido ni revisión.", "Todo al día."))
 
 

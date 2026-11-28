@@ -129,7 +129,7 @@ def detalle(h):
         texto += " Tiempo: " + "; ".join(h["notas"]) + "."
     if any("stock" in m for m in h["motivos"]):
         texto += " Stock simulado."
-    voz = f"{h['nombre']}: {ETIQUETA[h['nivel']]}."
+    voz = f"{h['nombre']}: {ETIQUETA[h['nivel']]}" + (f", {h['motivos'][0]}." if h["motivos"] else ".")
     if h["pedido"]:
         voz += f" Sugiero {_kg(h['pedido']['kilos'])} kilos de {h['pedido']['pienso']}."
     return texto, voz
@@ -145,18 +145,20 @@ def resumen(hallazgos, maximo=3):
     for h in pendientes[:maximo]:
         frases.append(f"{h['nombre']} ({ETIQUETA[h['nivel']]}): {'; '.join(h['motivos'])}.{_sugerencia(h)}")
     if len(pendientes) > maximo:
-        frases.append(f"Y {len(pendientes) - maximo} más.")
+        resto = [h["nombre"] for h in pendientes[maximo:]]
+        frases.append(f"Y {len(resto)} más: {', '.join(resto[:-1])} y {resto[-1]}." if len(resto) > 1 else f"Y 1 más: {resto[0]}.")
     if bloqueadas:
         frases.append(f"Sin lote activo: {', '.join(bloqueadas)}.")
     texto = " ".join(frases)
     if any("stock" in m for h in pendientes for m in h["motivos"]):
         texto += " Stock simulado."
     criticas = [h for h in pendientes if h["nivel"] == CRITICO]
+    # La voz dice qué granja y por qué, no solo cuántas.
     if criticas:
-        nombres = ", ".join(h["nombre"] for h in criticas[:2]) + (" y más" if len(criticas) > 2 else "")
-        voz = f"{len(criticas)} crítica{'s' if len(criticas) > 1 else ''}: {nombres}."
+        cabecera = f"{len(criticas)} crítica{'s' if len(criticas) > 1 else ''}. "
+        voz = cabecera + " ".join(f"{h['nombre']}: {h['motivos'][0]}." for h in criticas[:2])
     elif pendientes:
-        voz = f"{len(pendientes)} para revisar: {', '.join(h['nombre'] for h in pendientes[:2])}."
+        voz = f"{len(pendientes)} para revisar. " + " ".join(f"{h['nombre']}: {h['motivos'][0]}." for h in pendientes[:2])
     else:
         voz = f"Sin lote activo: {', '.join(bloqueadas)}."
     con_pedido = next((h for h in pendientes if h["pedido"]), None)
