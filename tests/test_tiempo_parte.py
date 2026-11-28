@@ -128,3 +128,29 @@ class UnaSolaLlamadaTest(unittest.TestCase):
         self.assertEqual(len(llamadas[0]["latitude"].split(",")), 2)
         self.assertEqual(tiempo.prevision("SEGOVIA", 3, fetch)[0]["tmin"], -2)
         self.assertEqual(len(llamadas), 1)  # ya en caché
+
+
+class RedDeSeguridadParteTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(os.environ, {
+            "BRAIN_LOCAL_DB": os.path.join(self.dir.name, "b.sqlite3"),
+            "PROGRAMADOS_DB": os.path.join(self.dir.name, "p.sqlite3"),
+            "DASHBOARD_DB": os.path.join(self.dir.name, "d.sqlite3"),
+        })
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.dir.cleanup()
+
+    def test_si_el_llm_lo_toma_por_saludo_se_da_el_parte(self):
+        from PedidoPienso.PedidoPiensoAgent import pide_parte
+        for frase in ["¿Cómo está todo?", "dame el parte", "¿alguna novedad?", "¿cómo van las granjas?"]:
+            self.assertTrue(pide_parte(frase), frase)
+        for frase in ["hola", "quiero un pedido", "¿cómo está Los Almendros de salud?"]:
+            self.assertFalse(pide_parte(frase), frase)
+        with mock.patch.object(tiempo, "prevision", prevision_falsa({})):
+            r = turno(db.api(), None, "¿cómo está todo?",
+                      llm("PP_WAITING_REQUEST", msg="Todo bien. ¿Quieres hacer un pedido?"))
+        self.assertTrue(r["reply"].startswith("Parte del día."))
