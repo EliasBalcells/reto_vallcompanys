@@ -117,17 +117,17 @@ Dentro de PedidoPienso, sin tocar el pedido en curso:
 - Las incidencias y bajas se guardan en la base local (`brain_local`). El consumo usa los datos reales de Brain y descuenta las bajas apuntadas.
 - Panel: `/dashboard/api/sanidad` y `/dashboard/api/consumo`.
 
-## Alertas de tiempo y parte del día (funcionalidad adicional)
+## Alertas de tiempo e informe de las granjas (funcionalidad adicional)
 
 | Di al reloj | Responde |
 |---|---|
 | «¿Hay riesgo de heladas en las granjas esta semana?» | «Hoy frío en Los Almendros (Lleida), Can Rovira (Girona): evita corrientes y revisa la calefacción. …» |
 | «¿Qué tiempo hará en El Encinar?» | «El Encinar (Segovia): mañana entre 4 y 11 °C. Sin riesgo de calor ni de frío en los próximos 3 días.» |
-| «¿Cómo está todo?» | «Parte del día. Sanidad: 1 incidencia abierta (Los Almendros). Tiempo: … Hoy se ha creado 1 pedido (8000 kg).» |
+| «Hazme un informe de las granjas» | «Informe de las granjas. Sanidad: 1 incidencia abierta (Los Almendros). Tiempo: … Hoy se ha creado 1 pedido (8000 kg).» |
 
 - Previsión **real** de [Open-Meteo](https://open-meteo.com/) (gratis, sin clave) para la provincia de cada granja (`Localidad` de Brain), en una sola llamada para todas y con caché de 30 min.
 - Calor: índice THI con la máxima y la humedad (riesgo moderado ≥ 72, alto ≥ 78). Frío: mínima ≤ 2 °C. Helada: mínima < 0 °C (bebederos). Umbrales orientativos.
-- El parte junta incidencias y bajas del libro sanitario, el tiempo de hoy y mañana, los pedidos programados y los creados hoy.
+- El informe junta incidencias y bajas del libro sanitario, el tiempo de hoy y mañana, los pedidos programados y los creados hoy.
 - Panel: `/dashboard/api/tiempo` y `/dashboard/api/parte`.
 
 ## Recomendaciones y avisos (funcionalidad adicional)
@@ -152,6 +152,7 @@ Dentro de PedidoPienso, tres consultas sobre las mismas granjas. Solo informan y
 - **Stock simulado** (`PedidoPienso/stock.py`): Brain no da el nivel de los silos, así que se inventa en la base local (`brain_local`). Cada silo arranca con un nivel repetible y baja cada día según los animales vivos (2,4 kg por animal de engorde, 3,0 de madres). Las respuestas lo dicen: «Stock simulado».
 - **Escritura doble:** al crear un pedido, primero se crea en Brain y solo si Brain lo acepta se apunta la entrega en el stock local. Si falla lo local, el pedido ya está creado y solo queda un aviso en el log.
 - Panel: `/dashboard/api/recomendaciones` (hallazgos, `avisos` y `texto` con las recomendaciones).
+- «¿Cómo va todo?» como primera frase la responde Brain (no sabe a qué agente mandarla): usad «hazme un informe de las granjas».
 
 ## Panel web de pedidos
 

@@ -75,7 +75,8 @@ def kilos_hablados(valor):
 # Peticiones claras del parte del día. Red de seguridad por si el LLM las toma por un saludo.
 PARTE_RE = re.compile(
     r"\b(como esta todo|como va todo|como van las granjas|como estan las granjas|dame el parte|"
-    r"el parte( del dia)?|alguna novedad|que novedades|novedades del dia|resumen del dia)\b"
+    r"el parte( del dia)?|alguna novedad|que novedades|novedades del dia|resumen del dia|"
+    r"(hazme|haz|dame|quiero|prepara(me)?) (un |el )?informe|informe (de|del) (las |la |los )?(granjas?|dia|hoy))\b"
 )
 
 
@@ -3593,8 +3594,8 @@ class PedidoPiensoAgent:
 
         if not partes:
             return "No he podido preparar el parte ahora.", "No he podido preparar el parte."
-        resumen_voz = ("Parte: " + ", ".join(voz) + ".") if voz else "Todo en orden."
-        return "Parte del día. " + " ".join(partes), resumen_voz
+        resumen_voz = ("Informe: " + ", ".join(voz) + ".") if voz else "Todo en orden."
+        return "Informe de las granjas. " + " ".join(partes), resumen_voz
 
     # ------------------------------------------------------------------
     # Recomendaciones y avisos (funcionalidad adicional). Solo sugieren: nunca crean nada.
