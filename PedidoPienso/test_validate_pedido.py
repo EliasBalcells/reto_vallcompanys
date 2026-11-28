@@ -616,8 +616,17 @@ class ValidatePedidoTest(unittest.TestCase):
         self.assert_rechazo(poco, "kilos_minimo", "Kilos")
         self.assertIn("5000", poco["motivo"])
         mucho = self.validar(brain_madres(), pedido(kilos=27001))
-        self.assert_rechazo(mucho, "kilos_maximo", "Kilos")
-        self.assertIn("27000", mucho["motivo"])
+        self.assertTrue(mucho["ok"])
+        self.assertEqual(len(mucho["pedido"]), 2)
+        self.assertEqual(
+            sum(
+                reparto["Kilos"]
+                for parte in mucho["pedido"]
+                for linea in parte["Lineas"]
+                for reparto in linea["LineasPienso"]
+            ),
+            27001,
+        )
 
     def test_pienso_vacio_no_oficial_y_sin_lineas(self):
         datos = pedido()

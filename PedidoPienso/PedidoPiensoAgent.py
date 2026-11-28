@@ -187,8 +187,8 @@ def _es_fecha_laborable(texto):
     return fecha is not None and fecha.weekday() < 5
 
 
-# Límites inclusivos de la regla 8. La división de un pedido mayor es opcional
-# y aquí no se hace: por encima de 27000 kg el pedido se rechaza.
+# Límites inclusivos de la regla 8. Por encima de 27000 kg el pedido se parte
+# en varias entregas y cada una vuelve a pasar por estas reglas.
 KILOS_MINIMO_PEDIDO = 5000
 KILOS_MAXIMO_PEDIDO = 27000
 
@@ -238,6 +238,14 @@ def _menor(valor, limite):
 
 def _mayor(valor, limite):
     return valor > limite + _TOLERANCIA_KG
+
+
+def _suma_grupos(grupos):
+    total = 0.0
+    for grupo in grupos:
+        for linea in grupo["lineas"]:
+            total += linea["kilos"]
+    return total
 
 
 def _fmt_kg(valor):
@@ -598,6 +606,10 @@ class PedidoPiensoAgent:
             parms["Pedido"] = copy.deepcopy(prev_parms.get("Pedido") or [])
             return self._capturar("Un pedido solo puede ser de una granja. ¿Para cuál lo hacemos?")
 
+        # Un pedido grande ya partido llega como lista. No nos quedamos solo con el primero.
+        if len(pedidos) > 1:
+            return self._flujo_varios(pedidos, estado, prev_estado, prev_parms, prev_pedido)
+
         pedido = self._normalizar_pedido(pedidos[0] if pedidos else self.build_default_pedido())
         parms["Pedido"] = [pedido]
 
@@ -632,25 +644,65 @@ class PedidoPiensoAgent:
         if falta:
             return self._capturar(None if self.chatGPTResponse["Message_text"] else falta)
 
-        # Pedido completo y válido: guardamos la versión normalizada.
-        pedido = resultado["pedido"]
-        parms["Pedido"] = [pedido]
+        # Pedido completo y válido. Si pasaba de 27000 kg, resultado["pedido"] es la lista.
+        self._cerrar_validado(resultado, estado, prev_estado, prev_parms)
+
+    def _flujo_varios(self, pedidos, estado, prev_estado, prev_parms, prev_pedido):
+        """Varios pedidos de la misma granja: el caso del pedido ya partido."""
+        normalizados = []
+        for bruto in pedidos:
+            pedido = self._normalizar_pedido(bruto)
+            aclaracion = self._resolver_granja(pedido)
+            if aclaracion:
+                return self._capturar(aclaracion)
+            if not pedido["Granja"]:
+                return self._capturar("¿Para qué granja es el pedido?")
+            aclaracion = self._resolver_lineas(pedido)
+            if aclaracion:
+                return self._capturar(aclaracion)
+            falta = self._siguiente_dato(pedido)
+            if falta:
+                self.chatGPTResponse["ModelParms"]["Pedido"] = [pedido]
+                return self._capturar(falta)
+            normalizados.append(pedido)
+        granja = normalizados[0]["Granja"]
+        granja_previa = _texto((prev_pedido or {}).get("Granja")) if isinstance(prev_pedido, dict) else ""
+        if granja != granja_previa:
+            self._info_granja = self._mensaje_info_granja(granja)
+        resultado = self.validatePedido(normalizados)
+        if not resultado["ok"]:
+            self.chatGPTResponse["ModelParms"]["Pedido"] = normalizados
+            return self._capturar(*self._motivo_con_sugerencia(resultado, normalizados[0]))
+        self._cerrar_validado(resultado, estado, prev_estado, prev_parms)
+
+    def _cerrar_validado(self, resultado, estado, prev_estado, prev_parms):
+        """Guarda el pedido (o la lista partida), resume y solo crea si no cambió."""
+        parms = self.chatGPTResponse["ModelParms"]
+        pedidos_ok = resultado["pedido"]
+        if not isinstance(pedidos_ok, list):
+            pedidos_ok = [pedidos_ok]
+        parms["Pedido"] = pedidos_ok
         parms["Validado"] = "Si"
+        prev_lista = [p for p in (prev_parms.get("Pedido") or []) if isinstance(p, dict)]
         confirmado = (
             estado == "PP_CREATE"
             and prev_estado == "PP_CONFIRM"
             and _texto(prev_parms.get("Validado")) == "Si"
-            and prev_pedido is not None
-            and self._clave_pedido(prev_pedido) == self._clave_pedido(pedido)
+            and bool(prev_lista)
+            and self._clave_lista(prev_lista) == self._clave_lista(pedidos_ok)
         )
         if confirmado:
             parms["Estado"] = "PP_CREATE"
             return
-
-        # Regla 9: siempre resumen + confirmación antes de crear.
         parms["Estado"] = "PP_CONFIRM"
-        texto, voz = self._resumen(pedido)
+        if len(pedidos_ok) == 1:
+            texto, voz = self._resumen(pedidos_ok[0])
+        else:
+            texto, voz = self._resumen_pedidos(pedidos_ok)
         self.set_message(texto, voz)
+
+    def _clave_lista(self, pedidos):
+        return tuple(self._clave_pedido(pedido) for pedido in pedidos)
 
     def _capturar(self, mensaje, voz=None):
         parms = self.chatGPTResponse["ModelParms"]
@@ -822,6 +874,29 @@ class PedidoPiensoAgent:
         voz = f"Pedido de {_fmt_kg(total)} kilos para la granja {pedido['Granja']}. ¿Lo confirmo?"
         return texto, voz
 
+    def _resumen_pedidos(self, pedidos):
+        """Resumen corto de las entregas en que se parte un pedido grande."""
+        bloques = []
+        total = 0.0
+        for indice, pedido in enumerate(pedidos, 1):
+            kilos = 0.0
+            partes = []
+            for linea in pedido["Lineas"]:
+                for reparto in linea["LineasPienso"]:
+                    kg = _parse_kilos(reparto["Kilos"]) or 0
+                    kilos += kg
+                    partes.append(f"{linea['Pienso']} {_fmt_kg(kg)} kg silo {reparto['Silo']}")
+            total += kilos
+            bloques.append(f"{indice}) {_fmt_kg(kilos)} kg ({', '.join(partes)})")
+        granja = pedidos[0]["Granja"]
+        texto = (
+            f"Lo parto en {len(pedidos)} pedidos para la granja {granja}. "
+            + " ".join(bloques)
+            + f" Total {_fmt_kg(total)} kg. ¿Lo confirmo?"
+        )
+        voz = f"Lo parto en {len(pedidos)} pedidos, {_fmt_kg(total)} kilos. ¿Lo confirmo?"
+        return texto, voz
+
     # ------------------------------------------------------------------
     # processResponse: efectos reales (Persona 1)
     # ------------------------------------------------------------------
@@ -843,42 +918,64 @@ class PedidoPiensoAgent:
         if estado != "PP_CREATE":
             return  # captura, confirmación o error: nunca se crea nada
 
-        pedido = parms["Pedido"][0] if parms.get("Pedido") else None
-        if parms.get("Validado") != "Si" or not pedido:
+        pedidos = [p for p in (parms.get("Pedido") or []) if isinstance(p, dict)]
+        if parms.get("Validado") != "Si" or not pedidos:
             parms["Estado"] = "PP_CAPTURE"
             self.set_message("El pedido no está validado todavía.")
             return
 
-        # Revalidación justo antes de crear.
-        resultado = self.validatePedido(pedido)
-        if not resultado["ok"]:
-            parms["Estado"] = "PP_CAPTURE"
-            parms["Validado"] = "No"
-            self.set_message(*self._motivo_con_sugerencia(resultado, pedido))
-            return
+        # Revalidación justo antes de crear. Un pedido grande puede volver partido.
+        trozos = []
+        for pedido in pedidos:
+            resultado = self.validatePedido(pedido)
+            if not resultado["ok"]:
+                parms["Estado"] = "PP_CAPTURE"
+                parms["Validado"] = "No"
+                self.set_message(*self._motivo_con_sugerencia(resultado, pedido))
+                return
+            pedido_ok = resultado["pedido"]
+            trozos.extend(pedido_ok if isinstance(pedido_ok, list) else [pedido_ok])
 
-        try:
-            creado = self.createPedido(resultado["pedido"])
-        except Exception as exc:  # el helper lanza si Brain falla
-            self.log("error creando pedido: %s", exc)
-            parms["Estado"] = "PP_CONFIRM"
-            self.set_message("No he podido crear el pedido. ¿Lo intento otra vez?", "No he podido crearlo.")
-            return
+        ids = []
+        kilos_suma = 0.0
+        ultimo = None
+        for trozo in trozos:
+            try:
+                creado = self.createPedido(trozo)
+            except Exception as exc:  # el helper lanza si Brain falla
+                self.log("error creando pedido: %s", exc)
+                parms["Estado"] = "PP_CONFIRM"
+                aviso = f"He creado {', '.join(ids)}. " if ids else ""
+                self.set_message(
+                    aviso + "No he podido crear el pedido. ¿Lo intento otra vez?",
+                    "No he podido crearlo.",
+                )
+                return
+            info = (creado or {}).get("pedido") or {}
+            pedido_id = info.get("pedido_id")
+            if pedido_id is None:
+                parms["Estado"] = "PP_CONFIRM"
+                aviso = f"He creado {', '.join(ids)}. " if ids else ""
+                self.set_message(aviso + "Brain no ha confirmado el pedido. ¿Lo intento otra vez?")
+                return
+            ids.append(str(pedido_id))
+            kilos = _parse_kilos(info.get("kilos_totales"))
+            if kilos:
+                kilos_suma += kilos
+            ultimo = creado
 
-        info = (creado or {}).get("pedido") or {}
-        pedido_id = info.get("pedido_id")
-        if pedido_id is None:
-            parms["Estado"] = "PP_CONFIRM"
-            self.set_message("Brain no ha confirmado el pedido. ¿Lo intento otra vez?")
-            return
-
-        kilos = _parse_kilos(info.get("kilos_totales"))
-        kilos_txt = f" de {_fmt_kg(kilos)} kg" if kilos else ""
-        self.set_message(f"Pedido {pedido_id}{kilos_txt} creado.", f"Pedido {pedido_id} creado.")
+        if len(ids) == 1:
+            kilos_txt = f" de {_fmt_kg(kilos_suma)} kg" if kilos_suma else ""
+            self.set_message(f"Pedido {ids[0]}{kilos_txt} creado.", f"Pedido {ids[0]} creado.")
+        else:
+            self.set_message(
+                f"Pedidos {', '.join(ids)} creados, {_fmt_kg(kilos_suma)} kg.",
+                f"Creados {len(ids)} pedidos.",
+            )
         parms["Pedido"] = []
         parms["Validado"] = "No"
         parms["Estado"] = "PP_WAITING_REQUEST"
-        if self.should_end_conversation_after_create(creado):
+        if self.should_end_conversation_after_create(ultimo):
             self.end_conversation()
 
     def validatePedido(self, pedido):
@@ -887,7 +984,9 @@ class PedidoPiensoAgent:
         Recibe un pedido (dict) con la estructura oficial, o la lista ``Pedido``.
         Una lista de un solo elemento se valida como ese pedido. Varios elementos
         solo son válidos si todos son de la misma granja y cada uno cumple las
-        reglas; si hay más de una granja, se rechaza. No parte un pedido grande.
+        reglas; si hay más de una granja, se rechaza. Un pedido de más de
+        27000 kg se parte en varios: ``pedido`` es entonces una lista y cada
+        elemento cumple el mínimo, el máximo, el silo y el resto de reglas.
 
         No lee ``Validado`` ni ``Estado``. No modifica ``chatGPTResponse``, no
         llama a ``set_message``, no llama a ``create_pedido`` y no llama a
@@ -979,8 +1078,14 @@ class PedidoPiensoAgent:
             resultado = self._validar_un_pedido(item)
             if not resultado["ok"]:
                 return resultado
-            normalizados.append(resultado["pedido"])
-            contextos.append(resultado["contexto"])
+            pedido_ok = resultado["pedido"]
+            contexto = resultado["contexto"]
+            if isinstance(pedido_ok, list):
+                normalizados.extend(pedido_ok)
+                contextos.extend(contexto if isinstance(contexto, list) else [contexto] * len(pedido_ok))
+            else:
+                normalizados.append(pedido_ok)
+                contextos.append(contexto)
         aceptado = _aceptar(normalizados, contextos)
         return aceptado
 
@@ -1108,6 +1213,10 @@ class PedidoPiensoAgent:
         error = self._resolver_codigos_linea(grupos, indice_piensos, indice_silos)
         if error:
             return error
+        if _mayor(_suma_grupos(grupos), KILOS_MAXIMO_PEDIDO):
+            return self._validar_pedido_grande(
+                pedido, programa, tipo, granja_oficial, lote_oficial, grupos
+            )
         error = self._validar_capacidad_silos(grupos)
         if error:
             return error
@@ -1797,6 +1906,129 @@ class PedidoPiensoAgent:
             "La fecha de entrega tiene que ser un día laborable. ¿Qué día la quieres?",
             "Indica un día laborable.",
             "FechaPedido",
+        )
+
+    def _validar_pedido_grande(self, pedido, programa, tipo, granja, lote, grupos):
+        """Parte un pedido de más de 27000 kg y valida cada entrega.
+
+        El programa (etapa, máximo, secundarios) se mira sobre el total, para
+        no saltarse un límite partiéndolo. El silo y los 5000–27000 kg se
+        comprueban en cada entrega.
+        """
+        filas = self._filas_de_la_granja(programa.get("rows") or [], granja)
+        if not filas:
+            return _rechazo(
+                "programa_invalido",
+                "No hay programa de alimentación para esta granja. Indica otra granja.",
+                "Esta granja no tiene programa.",
+                "Granja",
+            )
+        if tipo == "MADRES":
+            error = self._validar_programa_madres(grupos, filas)
+        else:
+            error, _etapa = self._validar_programa_engorde(grupos, filas)
+        if error:
+            return error
+        error = self._validar_fecha_entrega(pedido.get("FechaPedido"))
+        if error:
+            return error
+        partes = self._partir_en_lineas(grupos)
+        if not partes:
+            return self._rechazo_no_divisible(grupos)
+        aceptados = []
+        contextos = []
+        for lineas in partes:
+            sub = {
+                "Granja": granja,
+                "FechaPedido": "" if pedido.get("FechaPedido") is None else _texto(pedido.get("FechaPedido")),
+                "LoteGranja": lote,
+                "Lineas": lineas,
+                "Observaciones": _texto(pedido.get("Observaciones")),
+            }
+            resultado = self._validar_un_pedido(sub)
+            if not resultado["ok"] or isinstance(resultado.get("pedido"), list):
+                return resultado if not resultado["ok"] else self._rechazo_no_divisible(grupos)
+            aceptados.append(resultado["pedido"])
+            contextos.append(resultado["contexto"])
+        return _aceptar(aceptados, contextos)
+
+    def _numero_de_pedidos(self, grupos):
+        """Entregas necesarias para caber en 27000 kg y en la capacidad de cada silo."""
+        total = _suma_grupos(grupos)
+        numero = 1
+        while _mayor(total, numero * KILOS_MAXIMO_PEDIDO):
+            numero += 1
+            if numero > 40:
+                return None
+        por_silo = {}
+        for grupo in grupos:
+            for linea in grupo["lineas"]:
+                info = por_silo.setdefault(
+                    linea["silo"],
+                    {"suma": 0.0, "capacidad": linea["capacidad"]},
+                )
+                info["suma"] += linea["kilos"]
+        for info in por_silo.values():
+            if info["capacidad"] <= _TOLERANCIA_KG:
+                return None
+            necesarios = 1
+            while _mayor(info["suma"], necesarios * info["capacidad"]):
+                necesarios += 1
+                if necesarios > 40:
+                    return None
+            numero = max(numero, necesarios)
+        if _menor(total, numero * KILOS_MINIMO_PEDIDO):
+            return None
+        return numero
+
+    def _partir_en_lineas(self, grupos):
+        """Reparte cada línea a partes iguales. None si alguna entrega no sería válida."""
+        numero = self._numero_de_pedidos(grupos)
+        if not numero or numero < 2:
+            return None
+        pedidos = [[] for _ in range(numero)]
+        for grupo in grupos:
+            trozos = [[] for _ in range(numero)]
+            for linea in grupo["lineas"]:
+                cuota = round(linea["kilos"] / numero, 4)
+                cantidades = [cuota] * (numero - 1)
+                cantidades.append(round(linea["kilos"] - cuota * (numero - 1), 4))
+                for indice, cantidad in enumerate(cantidades):
+                    if cantidad <= _TOLERANCIA_KG:
+                        continue
+                    trozos[indice].append(
+                        {"Kilos": _kilos_salida(cantidad), "Silo": str(linea["silo"])}
+                    )
+            for indice, lineas in enumerate(trozos):
+                if lineas:
+                    pedidos[indice].append({"Pienso": grupo["pienso"], "LineasPienso": lineas})
+        pedidos = [parte for parte in pedidos if parte]
+        if len(pedidos) < 2:
+            return None
+        return pedidos
+
+    def _rechazo_no_divisible(self, grupos):
+        for grupo in grupos:
+            for linea in grupo["lineas"]:
+                if _mayor(linea["kilos"], linea["capacidad"]):
+                    return _rechazo(
+                        "silo_capacidad",
+                        (
+                            f"El silo {linea['silo']} admite {_fmt_kg(linea['capacidad'])} kg "
+                            f"por entrega y no puedo partir el pedido en entregas de al menos "
+                            f"{KILOS_MINIMO_PEDIDO} kg."
+                        ),
+                        "El silo no da para partir el pedido.",
+                        "Kilos",
+                    )
+        return _rechazo(
+            "kilos_maximo",
+            (
+                f"No puedo partir este pedido en entregas de entre "
+                f"{KILOS_MINIMO_PEDIDO} y {KILOS_MAXIMO_PEDIDO} kg."
+            ),
+            "No puedo partir este pedido.",
+            "Kilos",
         )
 
     def _validar_total_kilos(self, grupos):
