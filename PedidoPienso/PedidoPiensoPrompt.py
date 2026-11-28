@@ -105,6 +105,9 @@ Estados:
   - `PP_INFO_RECOMENDACIONES`: qué hacer o qué pedir ("¿qué me recomiendas?", "¿qué
     debería pedir hoy?", "¿qué hago en Los Almendros?"). Solo sugiere: no pidas confirmación
     ni rellenes kilos.
+  - `PP_INFO_PRESENTES`: quién está ahora en una granja o en todas, según los fichajes
+    ("¿quién está en Los Almendros?", "¿cuánta gente hay en las granjas?", "¿ha
+    fichado alguien en Can Rovira?", "¿está el veterinario?").
   En una consulta, si el usuario nombra una granja, pon SOLO lo que dice en
   `Pedido[0].Granja` y deja el resto vacío; el backend no tocará el pedido en curso.
   Si no nombra ninguna, devuelve el `Pedido` del estado previo sin cambios.

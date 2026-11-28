@@ -72,6 +72,7 @@ export type PlanGranja = {
   granja: string; nombre: string; localidad?: string; tipo?: string; consumo_dia?: number; total?: number;
   capacidad?: number; dias?: number | null; silos: PlanSilo[]; error?: string;
 };
+export type Presente = { id: number; nombre: string; puesto: string; granja: string; desde: string };
 export type Programado = { id: number; ejecutar: string; granja: string; kilos: number; estado: string; resultado: string };
 
 export interface DashboardData {
@@ -86,6 +87,7 @@ export interface DashboardData {
   recomendaciones?: Hallazgo[];
   programados?: Programado[];
   silos?: PlanGranja[];
+  presentes?: Presente[];
 }
 
 export interface GlassyDashboardProps {
@@ -492,6 +494,8 @@ const dashboardStyles = `
 .gd-check input { accent-color: var(--gd-teal); }
 .gd-nota { margin-block-start: 10px; font-size: 10.5px; color: var(--gd-muted); }
 tr[data-primera] td { border-top-width: 2px; }
+.gd-personal { display: grid; gap: 2px; }
+.gd-personal small { white-space: nowrap; color: var(--gd-muted); }
 .gd-empty { padding: 12px 3px; color: var(--gd-muted); font-size: 12px; }
 
 .gd-app [data-tone="ink"] { --gd-series: var(--gd-graph-ink); }
@@ -1359,11 +1363,20 @@ function TiempoCelda({ t }: { t?: TiempoGranja }) {
   })}</span>;
 }
 
+/** Quién ha fichado entrada en el fichador maestro (réplica simulada de Tempo). */
+function Personal({ gente }: { gente: Presente[] }) {
+  if (gente.length === 0) return <small>Nadie fichado</small>;
+  return <span className="gd-personal">
+    <strong>{gente.length} {gente.length === 1 ? "persona" : "personas"}</strong>
+    {gente.map(p => <small key={p.id} title={p.puesto}>{p.nombre} · {p.puesto.split(" (")[0].toLowerCase()} · desde {p.desde.slice(11, 16)}</small>)}
+  </span>;
+}
+
 function EstadoGranjas({ data }: { data: DashboardData }) {
   const granjas = data.granjas;
-  return <Panel title="Salud, tiempo y consumo" subtitle="Libro sanitario, previsión real de Open-Meteo, consumo por animal y recomendación de hoy" className="gd-activity">
+  return <Panel title="Salud, tiempo, consumo y personal" subtitle="Libro sanitario, previsión real de Open-Meteo, consumo por animal, quién ha fichado (Tempo, datos simulados) y recomendación de hoy" className="gd-activity">
     <div className="gd-table-scroll">
-      <table><thead><tr><th scope="col">Granja</th><th scope="col">Salud</th><th scope="col">Tiempo (3 días)</th><th scope="col">Consumo</th><th scope="col">Hoy</th></tr></thead>
+      <table><thead><tr><th scope="col">Granja</th><th scope="col">Salud</th><th scope="col">Tiempo (3 días)</th><th scope="col">Consumo</th><th scope="col">Personal</th><th scope="col">Hoy</th></tr></thead>
         <tbody>{granjas.map(g => {
           const san = data.sanidad?.find(x => x.granja === g.granja);
           const tie = data.tiempo?.find(x => x.granja === g.granja);
@@ -1380,6 +1393,7 @@ function EstadoGranjas({ data }: { data: DashboardData }) {
               {con.kg_animal.toLocaleString("es-ES", { maximumFractionDigits: 1 })} kg/animal
               <br /><small>etapa {con.etapa}: ~{con.dias_etapa} días{con.pienso_siguiente ? ` → ${con.pienso_siguiente}` : ""}</small>
             </> : con?.vivos != null ? <><small>{nf.format(con.vivos)} {con.tipo === "MADRES" ? "madres" : "animales"}</small></> : "—"}</td>
+            <td><Personal gente={(data.presentes ?? []).filter(p => p.granja === g.granja)} /></td>
             <td>{rec ? <><Badge label={nivelLabel[rec.nivel] ?? rec.nivel} tone={nivelTone(rec.nivel)} />
               {rec.acciones[0] && <><br /><small>{rec.acciones[0]}</small></>}</> : "—"}</td>
           </tr>;

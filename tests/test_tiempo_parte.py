@@ -101,7 +101,10 @@ class AgenteTest(unittest.TestCase):
         self.assertIn("¿Seguimos con el pedido?", texto)
 
     def test_parte_tranquilo(self):
-        with mock.patch.object(tiempo, "prevision", prevision_falsa({})):
+        from PedidoPienso import presencia
+
+        with mock.patch.object(tiempo, "prevision", prevision_falsa({})), \
+             mock.patch.object(presencia, "presentes", lambda farms, granja=None, ahora=None: []):
             r = turno(self.brain, None, "dame el parte", llm("PP_INFO_PARTE"))
         self.assertEqual(r["reply"], "Informe de las granjas. Sanidad: sin incidencias. Tiempo: sin riesgo hoy ni mañana.")
         self.assertEqual(r["voice_reply"], "Todo en orden.")

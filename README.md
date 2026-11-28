@@ -155,6 +155,20 @@ Dentro de PedidoPienso, tres consultas sobre las mismas granjas. Solo informan y
 - Panel: `/dashboard/api/recomendaciones` (hallazgos, `avisos` (las alertas) y `texto` con las recomendaciones).
 - «¿Cómo va todo?» como primera frase la responde Brain (no sabe a qué agente mandarla): usad «hazme un informe de las granjas».
 
+## Personas presentes (fichajes Tempo, simulados)
+
+En Vall Companys el personal ficha en terminales **Tempo**. Sin acceso a esa base, se replica en la base local (`brain_local`) con **datos simulados y personas ficticias** (`PedidoPienso/presencia.py`): empleados, terminales (un **fichador maestro** de entrada por granja) y marcajes de entrada y salida.
+
+- **Presentes:** quien tiene como **último marcaje en el fichador maestro** una **entrada** en las últimas 16 h. Es la misma lógica que la consulta a Tempo, y así cuenta el turno de noche.
+- **Simulación** repetible según el día y la hora: turnos de mañana y tarde, noche en las granjas de madres y visitas del servicio veterinario.
+
+| Di al reloj | Responde (a las 23:00) |
+|---|---|
+| «¿Quién está ahora en Can Rovira?» | «En Can Rovira hay 1 persona: David Prat (turno de noche, desde las 22:12).» |
+| «¿Cuánta gente hay en las granjas?» | «Ahora hay 4 personas en 4 granjas: Can Rovira 1, Mas del Sol 1, …» |
+
+También sale en el informe («Personal: …»), en `/dashboard/api/presentes` y en la columna «Personal» del panel.
+
 ## Panel web de pedidos
 
 Con `app.py` en marcha, abre **http://127.0.0.1:5000/dashboard** (o la URL de ngrok + `/dashboard`).

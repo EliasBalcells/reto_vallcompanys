@@ -8,6 +8,7 @@ try:
 except ImportError:  # Python 3.8
     ZoneInfo = None
 
+from PedidoPienso import presencia
 from PedidoPienso import consumo, programados, recomendaciones, sanidad, stock, tiempo
 from PedidoPienso.matching import match_granja, match_pienso, match_silo, normalize
 from common.brain_cache import cached_brain_api
@@ -98,6 +99,19 @@ def pide_recomendaciones(texto):
 
 def pide_avisos(texto):
     return bool(AVISOS_RE.search(normalize(texto)))
+
+
+# Quién está en la granja (fichajes de Tempo). Red de seguridad como la del informe.
+PRESENTES_RE = re.compile(
+    r"\b(quien|quienes) (esta|estan|hay|ha fichado|han fichado)\b|"
+    r"\b(cuanta gente|cuantas personas|cuantos trabajadores) (hay|estan)\b|"
+    r"\b(personal|gente|trabajadores) (presente|presentes|en la granja|en las granjas|fichado)\b|"
+    r"\b(ha|han) fichado\b|\bpresentes\b"
+)
+
+
+def pide_presentes(texto):
+    return bool(PRESENTES_RE.search(normalize(texto)))
 
 
 def quiere_salir(texto):
@@ -585,6 +599,7 @@ class PedidoPiensoAgent:
         "PP_INFO_CONSUMO",
         "PP_INFO_TIEMPO",
         "PP_INFO_PARTE",
+        "PP_INFO_PRESENTES",
         "PP_INFO_AVISOS",
         "PP_INFO_RECOMENDACIONES",
     }
@@ -610,6 +625,7 @@ class PedidoPiensoAgent:
         "PP_INFO_CONSUMO",
         "PP_INFO_TIEMPO",
         "PP_INFO_PARTE",
+        "PP_INFO_PRESENTES",
         "PP_INFO_AVISOS",
         "PP_INFO_RECOMENDACIONES",
         "PP_EXIT",
@@ -742,6 +758,8 @@ class PedidoPiensoAgent:
             estado = "PP_EXIT"
         elif estado == "PP_WAITING_REQUEST" and pide_parte(self.userMessageText):
             estado = "PP_INFO_PARTE"
+        elif estado == "PP_WAITING_REQUEST" and pide_presentes(self.userMessageText):
+            estado = "PP_INFO_PRESENTES"
         elif estado == "PP_WAITING_REQUEST" and pide_recomendaciones(self.userMessageText):
             estado = "PP_INFO_RECOMENDACIONES"
         elif estado == "PP_WAITING_REQUEST" and pide_avisos(self.userMessageText):
@@ -2947,6 +2965,8 @@ class PedidoPiensoAgent:
                 texto, voz = self._info_tiempo()
             elif estado == "PP_INFO_PARTE":
                 texto, voz = self._parte_del_dia()
+            elif estado == "PP_INFO_PRESENTES":
+                texto, voz = self._info_presentes()
             elif estado in ("PP_INFO_AVISOS", "PP_INFO_RECOMENDACIONES"):
                 texto, voz = self._avisos_y_recomendaciones(estado)
             elif estado in self.ESTADOS_SANIDAD:
@@ -3567,6 +3587,16 @@ class PedidoPiensoAgent:
                 if voz_tiempo:
                     voz.append(voz_tiempo.rstrip(".").lower())
 
+        # Personal presente (fichajes simulados de Tempo).
+        if farms:
+            try:
+                gente = presencia.presentes(farms)
+                if gente:
+                    n_granjas = len({p["granja"] for p in gente})
+                    partes.append(f"Personal: {len(gente)} persona{'s' if len(gente) > 1 else ''} en {n_granjas} granja{'s' if n_granjas > 1 else ''}.")
+            except Exception as exc:
+                self.log("parte: presencia no disponible: %s", exc)
+
         # Pedidos programados pendientes.
         try:
             pendientes = programados.listar(estado="pendiente")
@@ -3671,6 +3701,46 @@ class PedidoPiensoAgent:
         if not self.validatePedido(candidato).get("ok"):
             return None
         return {"granja": ficha["granja"], "pienso": pienso, "kilos": kilos, "silo": silo}
+
+
+    # ------------------------------------------------------------------
+    # Personas presentes (réplica simulada de los fichajes de Tempo).
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _hora(fecha_hora):
+        """«2026-11-28 07:38:00» -> «7:38»; si no es de hoy, «ayer a las 22:09»."""
+        cuando = datetime.strptime(fecha_hora, presencia.FORMATO)
+        hora = f"{cuando.hour}:{cuando.minute:02d}"
+        return hora if cuando.date() == datetime.now().date() else f"ayer a las {hora}"
+
+    def _info_presentes(self):
+        farms = self._granjas_vigentes()
+        granja, _ = self._granja_para_consulta(obligatoria=False)
+        gente = presencia.presentes(farms, granja)
+        if granja:
+            nombre = self._nombre_granja(granja)
+            if not gente:
+                return f"Ahora no hay nadie fichado en {nombre}.", f"No hay nadie en {nombre}."
+            lista = [f"{p['nombre']} ({presencia.nombre_corto_puesto(p['puesto'])}, desde las {self._hora(p['desde'])})" for p in gente]
+            texto = f"En {nombre} hay {len(gente)} persona{'s' if len(gente) > 1 else ''}: " + self._enumerar(lista) + "."
+            voz = f"En {nombre} hay {len(gente)}: " + self._enumerar([p["nombre"] for p in gente]) + "."
+            return texto, voz
+        if not gente:
+            return "Ahora no hay nadie fichado en ninguna granja.", "No hay nadie fichado."
+        por_granja = {}
+        for p in gente:
+            por_granja.setdefault(p["granja"], []).append(p)
+        resumen = ", ".join(f"{self._nombre_granja(g)} {len(v)}" for g, v in por_granja.items())
+        texto = f"Ahora hay {len(gente)} persona{'s' if len(gente) > 1 else ''} en {len(por_granja)} granja{'s' if len(por_granja) > 1 else ''}: {resumen}."
+        vets = [p for p in gente if "veterinario" in p["puesto"].lower()]
+        if vets:
+            texto += " Servicio veterinario: " + self._enumerar([f"{v['nombre']} en {self._nombre_granja(v['granja'])}" for v in vets]) + "."
+        return texto, f"Hay {len(gente)} personas en {len(por_granja)} granjas."
+
+    @staticmethod
+    def _enumerar(cosas):
+        cosas = list(cosas)
+        return cosas[0] if len(cosas) == 1 else ", ".join(cosas[:-1]) + " y " + cosas[-1]
 
     def createPedido(self, pedido):
         """Crea en Brain un pedido ya validado y normalizado (salida de validatePedido)."""
