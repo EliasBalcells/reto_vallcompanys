@@ -108,6 +108,14 @@ Estados:
   - `PP_INFO_PRESENTES`: quién está ahora en una granja o en todas, según los fichajes
     ("¿quién está en Los Almendros?", "¿cuánta gente hay en las granjas?", "¿ha
     fichado alguien en Can Rovira?", "¿está el veterinario?").
+  - `PP_MENSAJE_ENVIAR`: mandar un mensaje a otro trabajador ("dile a Marta Ribes que
+    revise el silo 2", "avisa al que esté en Can Rovira de que llega el camión a las 10",
+    "dile al responsable de Los Almendros que…", "avisa al veterinario de que…"). Rellena
+    `ModelParms.Mensaje` = {"Para": nombre de la persona si lo dice, "Texto": el mensaje
+    sin "que" inicial, "Rol": "presente" | "responsable" | "veterinario" | ""} y la granja
+    en `Pedido[0].Granja` si la nombra.
+  - `PP_INFO_MENSAJES`: si alguien ha recibido un mensaje o qué mensajes se han enviado
+    ("¿ha recibido Marta el mensaje?"): `ModelParms.Mensaje.Para` con el nombre si lo dice.
   En una consulta, si el usuario nombra una granja, pon SOLO lo que dice en
   `Pedido[0].Granja` y deja el resto vacío; el backend no tocará el pedido en curso.
   Si no nombra ninguna, devuelve el `Pedido` del estado previo sin cambios.

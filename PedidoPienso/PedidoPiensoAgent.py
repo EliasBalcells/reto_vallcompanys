@@ -8,7 +8,7 @@ try:
 except ImportError:  # Python 3.8
     ZoneInfo = None
 
-from PedidoPienso import presencia
+from PedidoPienso import mensajes, presencia
 from PedidoPienso import consumo, programados, recomendaciones, sanidad, stock, tiempo
 from PedidoPienso.matching import match_granja, match_pienso, match_silo, normalize
 from common.brain_cache import cached_brain_api
@@ -112,6 +112,23 @@ PRESENTES_RE = re.compile(
 
 def pide_presentes(texto):
     return bool(PRESENTES_RE.search(normalize(texto)))
+
+
+# Mensajes a otros trabajadores. Sin «avísame»/«mándame» (eso son recordatorios o pedidos).
+MENSAJE_RE = re.compile(
+    r"\b(dile|digale|decirle|diselo)\b|"
+    r"\b(avisa|avisale|comunica|comunicale)\s+(a|al)\b|"
+    r"\b(manda|mandale|envia|enviale|deja|dejale)\b.*\bmensaje\b"
+)
+INFO_MENSAJE_RE = re.compile(
+    r"\bha (recibido|leido|visto|llegado)\b.*\bmensaje\b|\bque mensajes\b|\bmensajes (enviados|pendientes)\b|"
+    r"\b(le|les) ha llegado\b"
+)
+
+
+def pide_mensaje(texto):
+    t = normalize(texto)
+    return bool(MENSAJE_RE.search(t) or INFO_MENSAJE_RE.search(t))
 
 
 def quiere_salir(texto):
@@ -600,6 +617,8 @@ class PedidoPiensoAgent:
         "PP_INFO_TIEMPO",
         "PP_INFO_PARTE",
         "PP_INFO_PRESENTES",
+        "PP_MENSAJE_ENVIAR",
+        "PP_INFO_MENSAJES",
         "PP_INFO_AVISOS",
         "PP_INFO_RECOMENDACIONES",
     }
@@ -626,6 +645,8 @@ class PedidoPiensoAgent:
         "PP_INFO_TIEMPO",
         "PP_INFO_PARTE",
         "PP_INFO_PRESENTES",
+        "PP_MENSAJE_ENVIAR",
+        "PP_INFO_MENSAJES",
         "PP_INFO_AVISOS",
         "PP_INFO_RECOMENDACIONES",
         "PP_EXIT",
@@ -758,6 +779,10 @@ class PedidoPiensoAgent:
             estado = "PP_EXIT"
         elif estado == "PP_WAITING_REQUEST" and pide_parte(self.userMessageText):
             estado = "PP_INFO_PARTE"
+        elif estado == "PP_WAITING_REQUEST" and INFO_MENSAJE_RE.search(normalize(self.userMessageText)):
+            estado = "PP_INFO_MENSAJES"
+        elif estado == "PP_WAITING_REQUEST" and MENSAJE_RE.search(normalize(self.userMessageText)):
+            estado = "PP_MENSAJE_ENVIAR"
         elif estado == "PP_WAITING_REQUEST" and pide_presentes(self.userMessageText):
             estado = "PP_INFO_PRESENTES"
         elif estado == "PP_WAITING_REQUEST" and pide_recomendaciones(self.userMessageText):
@@ -804,6 +829,8 @@ class PedidoPiensoAgent:
             # Simulación: el pedido hipotético solo vive en este turno; el pedido
             # en curso se restaura intacto justo debajo.
             self._simulacion = copy.deepcopy(consultado) if estado == "PP_INFO_SIMULAR" else None
+            # Mensajes a otros trabajadores: para quién, qué texto y por qué rol.
+            self._mensaje = model_parms.get("Mensaje") if isinstance(model_parms.get("Mensaje"), dict) else {}
             # Libro sanitario: síntomas, afectados, bajas y causa que dicta el usuario.
             self._sanidad = model_parms.get("Sanidad") if isinstance(model_parms.get("Sanidad"), dict) else {}
             parms["Pedido"] = copy.deepcopy(prev_parms.get("Pedido") or [])
@@ -2967,6 +2994,10 @@ class PedidoPiensoAgent:
                 texto, voz = self._parte_del_dia()
             elif estado == "PP_INFO_PRESENTES":
                 texto, voz = self._info_presentes()
+            elif estado == "PP_MENSAJE_ENVIAR":
+                texto, voz = self._enviar_mensaje()
+            elif estado == "PP_INFO_MENSAJES":
+                texto, voz = self._info_mensajes()
             elif estado in ("PP_INFO_AVISOS", "PP_INFO_RECOMENDACIONES"):
                 texto, voz = self._avisos_y_recomendaciones(estado)
             elif estado in self.ESTADOS_SANIDAD:
@@ -3741,6 +3772,63 @@ class PedidoPiensoAgent:
     def _enumerar(cosas):
         cosas = list(cosas)
         return cosas[0] if len(cosas) == 1 else ", ".join(cosas[:-1]) + " y " + cosas[-1]
+
+
+    # ------------------------------------------------------------------
+    # Mensajes a otros trabajadores (simulado, sobre la réplica de Tempo).
+    # ------------------------------------------------------------------
+    def _enviar_mensaje(self):
+        datos = getattr(self, "_mensaje", {}) or {}
+        texto_msj = mensajes.limpiar_texto(datos.get("Texto"))
+        if not texto_msj:
+            return "¿Qué mensaje le envío?", "¿Qué le digo?"
+        farms = self._granjas_vigentes()
+        granja, _ = self._granja_para_consulta(obligatoria=False)
+        para = _texto(datos.get("Para"))
+        dest, aclaracion = mensajes.destinatarios(farms, para, _texto(datos.get("Rol")), granja)
+        if aclaracion:
+            return aclaracion, aclaracion
+        enviados = mensajes.enviar(farms, dest, texto_msj, granja)
+        if len(enviados) == 1:
+            m = enviados[0]
+            texto = f"Enviado a {m['destinatario']}: «{texto_msj}»."
+            if m["estado"] == "entregado":
+                lugar = self._nombre_granja(m["granja"]) if m["granja"] else "la granja"
+                texto += f" Ya lo tiene: está en {lugar} desde las {self._hora(m['desde'])}."
+                voz = f"Enviado. {m['destinatario']} ya lo tiene."
+            else:
+                texto += " No ha fichado; se lo entregaré cuando entre."
+                voz = f"Enviado. {m['destinatario']} lo recibirá al fichar."
+            return texto, voz
+        nombres = self._enumerar([m["destinatario"] for m in enviados])
+        lugar = f" en {self._nombre_granja(granja)}" if granja else ""
+        return f"Enviado a {len(enviados)} personas{lugar} ({nombres}): «{texto_msj}».", f"Enviado a {len(enviados)} personas."
+
+    def _info_mensajes(self):
+        farms = self._granjas_vigentes()
+        para = _texto((getattr(self, "_mensaje", {}) or {}).get("Para"))
+        if para:
+            ultimo, encajan = mensajes.ultimo_a(farms, para)
+            if len(encajan) != 1:
+                return f"No sé a quién te refieres con «{para}».", "No sé a quién te refieres."
+            nombre = encajan[0]["nombre"]
+            if not ultimo:
+                return f"No le has enviado ningún mensaje a {nombre}.", f"No le has escrito a {nombre}."
+            if ultimo["estado"] == "entregado":
+                return (f"Sí: {nombre} lo recibió a las {self._hora(ultimo['entregado'])} («{ultimo['texto']}»).",
+                        f"Sí, {nombre} lo recibió.")
+            return (f"Aún no: {nombre} no ha fichado desde que se lo enviaste («{ultimo['texto']}»). Se lo daré al entrar.",
+                    f"Aún no, {nombre} no ha fichado.")
+        lista = mensajes.listar(farms, limite=50)
+        hoy = datetime.now().strftime("%Y-%m-%d")
+        de_hoy = [m for m in lista if m["creado"].startswith(hoy)]
+        if not de_hoy:
+            return "Hoy no has enviado mensajes.", "Hoy no has enviado mensajes."
+        pendientes = [m for m in de_hoy if m["estado"] == "pendiente"]
+        texto = f"Hoy has enviado {len(de_hoy)} mensaje{'s' if len(de_hoy) > 1 else ''}: {len(de_hoy) - len(pendientes)} entregado{'s' if len(de_hoy) - len(pendientes) != 1 else ''}"
+        if pendientes:
+            texto += f" y {len(pendientes)} pendiente{'s' if len(pendientes) > 1 else ''} ({self._enumerar(sorted({m['destinatario'] for m in pendientes}))})"
+        return texto + ".", f"{len(de_hoy)} mensajes, {len(pendientes)} pendientes."
 
     def createPedido(self, pedido):
         """Crea en Brain un pedido ya validado y normalizado (salida de validatePedido)."""

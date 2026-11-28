@@ -169,6 +169,21 @@ En Vall Companys el personal ficha en terminales **Tempo**. Sin acceso a esa bas
 
 También sale en el informe («Personal: …»), en `/dashboard/api/presentes` y en la columna «Personal» del panel.
 
+## Mensajes a otros trabajadores (simulado)
+
+Brain solo admite nuestro reloj, así que la mensajería es **simulada**: los mensajes se guardan en la base local y los destinatarios son las personas ficticias de la réplica de Tempo (`PedidoPienso/mensajes.py`).
+
+- **A quién:** por nombre («dile a Marta Ribes…»), a quien esté presente («avisa al que esté en Can Rovira…»; si no hay nadie, al responsable), al responsable de una granja o al servicio veterinario.
+- **Entrega:** al momento si la persona ha fichado y está presente; si no, **cuando fiche la entrada** en el fichador maestro.
+
+| Di al reloj | Responde |
+|---|---|
+| «Dile a Marta Ribes que revise el silo 2 mañana a primera hora» | «Enviado a Marta Ribes: «revise el silo 2 mañana a primera hora». No ha fichado; se lo entregaré cuando entre.» |
+| «Avisa al que esté en Can Rovira de que llega el camión a las 10» | «Enviado a David Prat: «llega el camión a las 10». Ya lo tiene: está en Can Rovira desde las 22:12.» |
+| «¿Ha recibido Marta el mensaje?» | «Aún no: Marta Ribes no ha fichado desde que se lo enviaste…» |
+
+Funciona también si Brain manda la frase a Recordatorios. En el panel: «Recordatorios y avisos» → «Mensajes al personal» (`/dashboard/api/mensajes`).
+
 ## Panel web de pedidos
 
 Con `app.py` en marcha, abre **http://127.0.0.1:5000/dashboard** (o la URL de ngrok + `/dashboard`).
