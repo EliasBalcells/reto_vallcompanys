@@ -65,7 +65,8 @@ Estados:
   En una consulta, si el usuario nombra una granja, pon SOLO lo que dice en
   `Pedido[0].Granja` y deja el resto vacío; el backend no tocará el pedido en curso.
   Si no nombra ninguna, devuelve el `Pedido` del estado previo sin cambios.
-- `PP_EXIT`: quiere salir, terminar, cancelar o volver al selector.
+- `PP_EXIT`: quiere salir, terminar, cancelar TODO el pedido o volver al selector.
+  Si solo cancela o quita una línea o un pienso, es `PP_CAPTURE` y eliminas esa línea.
 
 `Validado` siempre "No": lo decide el backend.
 
