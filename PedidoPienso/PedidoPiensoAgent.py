@@ -1511,7 +1511,10 @@ class PedidoPiensoAgent:
         return propias
 
     def _validar_programa_madres(self, grupos, filas):
-        """En MADRES no hay etapas. Cada silo del programa admite un pienso."""
+        """En MADRES no hay etapas. Cada silo del programa admite un pienso.
+
+        Un pienso secundario (Principal falso) no se admite en madres.
+        """
         permitidos = {}
         for fila in filas:
             codigo = _texto(fila.get("Pienso"))
@@ -1527,6 +1530,13 @@ class PedidoPiensoAgent:
                 "Granja",
             )
         for grupo in grupos:
+            if grupo["ficha"].get("Principal") is False:
+                return _rechazo(
+                    "pienso_secundario",
+                    "En una granja de madres no se puede pedir un pienso secundario. Indica otro pienso.",
+                    "En madres no vale un pienso secundario.",
+                    "Pienso",
+                )
             if _circuito_pienso(grupo["ficha"]) != "MADRES":
                 return _rechazo(
                     "pienso_circuito",
@@ -1566,8 +1576,9 @@ class PedidoPiensoAgent:
 
         El pienso permitido en una etapa es el que aparece en una fila del
         programa de esa etapa y cuya Etapa del catálogo coincide. Un secundario
-        que solo está en el catálogo se rechaza: la regla opcional de secundarios
-        no está implementada.
+        (Principal falso) solo se admite en ENGORDE, solo en la etapa actual y
+        solo si esa etapa lo tiene en el programa. Sus kilos no pueden pasar
+        el pendiente de su fila (Prevista - Real). En la etapa siguiente no vale.
 
         El mínimo de la etapa actual solo impide pedir la etapa siguiente.
         Se puede pedir la etapa actual sin haber llegado a ese mínimo.
@@ -1598,6 +1609,7 @@ class PedidoPiensoAgent:
         etapas_pienso = self._etapas_por_pienso(por_etapa)
 
         kilos_por_etapa = {}
+        secundarios = {}
         for grupo in grupos:
             if _circuito_pienso(grupo["ficha"]) != "ENGORDE":
                 return (
@@ -1611,10 +1623,16 @@ class PedidoPiensoAgent:
                 )
             etapa_catalogo = _entero(grupo["ficha"].get("Etapa"))
             etapas_programa = etapas_pienso.get(grupo["pienso"].casefold(), [])
+            es_secundario = grupo["ficha"].get("Principal") is False
+            # El principal puede ser de la etapa actual o de la siguiente.
+            # El secundario solo de la actual, y tiene que estar en el programa.
+            etapa_permitida = etapa_catalogo == actual or (
+                not es_secundario and etapa_catalogo == siguiente
+            )
             if (
                 etapa_catalogo is None
                 or etapa_catalogo not in etapas_programa
-                or (etapa_catalogo != actual and etapa_catalogo != siguiente)
+                or not etapa_permitida
             ):
                 return (
                     _rechazo(
@@ -1639,6 +1657,17 @@ class PedidoPiensoAgent:
                 )
             kilos = sum(linea["kilos"] for linea in grupo["lineas"])
             kilos_por_etapa[etapa_catalogo] = kilos_por_etapa.get(etapa_catalogo, 0.0) + kilos
+            if es_secundario:
+                clave = grupo["pienso"].casefold()
+                info = secundarios.setdefault(
+                    clave,
+                    {"codigo": grupo["pienso"], "etapa": etapa_catalogo, "kilos": 0.0},
+                )
+                info["kilos"] += kilos
+
+        error = self._validar_secundarios(secundarios, por_etapa)
+        if error:
+            return error, actual
 
         if siguiente is not None and kilos_por_etapa.get(siguiente, 0.0) > 0:
             limites_actual = _limites_de_etapa(por_etapa.get(actual, []))
@@ -1714,6 +1743,36 @@ class PedidoPiensoAgent:
                 actual,
             )
         return None, actual
+
+    def _validar_secundarios(self, secundarios, por_etapa):
+        """Cada secundario se limita al pendiente de su propia fila: Prevista - Real."""
+        for info in secundarios.values():
+            filas = [
+                fila
+                for fila in por_etapa.get(info["etapa"], [])
+                if _texto(fila.get("Pienso")).casefold() == info["codigo"].casefold()
+            ]
+            limites = _limites_de_etapa(filas)
+            if limites is None:
+                return _rechazo(
+                    "pienso_secundario",
+                    f"No puedo calcular lo que queda de {info['codigo']}. Indica otro pienso.",
+                    "No puedo calcular ese pienso secundario.",
+                    "Pienso",
+                )
+            pendiente = max(0.0, limites["prevista"] - limites["real"])
+            if not _mayor(info["kilos"], pendiente):
+                continue
+            return _rechazo(
+                "pienso_secundario",
+                (
+                    f"De {info['codigo']} quedan {_fmt_kg(pendiente)} kg previstos. "
+                    "Corrige los kilos."
+                ),
+                "Demasiados kilos de ese pienso.",
+                "Kilos",
+            )
+        return None
 
     def _etapas_por_pienso(self, por_etapa):
         etapas = {}
