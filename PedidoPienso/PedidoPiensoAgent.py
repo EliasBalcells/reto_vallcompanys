@@ -351,6 +351,19 @@ class PedidoPiensoAgent:
     # validateResponse: estructura + flujo de estados (Persona 1)
     # ------------------------------------------------------------------
     def validateResponse(self):
+        self._info_granja = None
+        self._nombres_granja = {}
+        self._validar_respuesta()
+        # Opcional 5: info de la granja delante de la respuesta, solo el turno
+        # en que la granja queda validada por primera vez.
+        if self._info_granja and self.chatGPTResponse["ModelParms"].get("Estado") == "PP_CAPTURE":
+            texto, voz = self._info_granja
+            self.set_message(
+                f"{texto} {self.chatGPTResponse.get('Message_text', '')}".strip(),
+                f"{voz} {self.chatGPTResponse.get('Message_voice', '')}".strip(),
+            )
+
+    def _validar_respuesta(self):
         respuesta = self.chatGPTResponse if isinstance(self.chatGPTResponse, dict) else {}
         prev_parms = self.prevState.get("ModelParms") or {}
         prev_estado = _texto(prev_parms.get("Estado"))
@@ -414,6 +427,9 @@ class PedidoPiensoAgent:
         cabecera = self.validatePedido(dict(pedido, Lineas=[]))
         if not cabecera["ok"] and cabecera.get("campo") in ("Granja", "LoteGranja"):
             return self._capturar(cabecera["motivo"], cabecera.get("voz"))
+        granja_previa = _texto((prev_pedido or {}).get("Granja")) if isinstance(prev_pedido, dict) else ""
+        if pedido["Granja"] != granja_previa:
+            self._info_granja = self._mensaje_info_granja(pedido["Granja"])
 
         aclaracion = self._resolver_lineas(pedido)
         if aclaracion:
@@ -502,6 +518,7 @@ class PedidoPiensoAgent:
             farms = self.brain_api["get_farms"](vigente_only=False).get("farms") or []
             res = match_granja(pedido["Granja"], farms)
             texto = pedido["Granja"]
+            self._nombres_granja = {_texto(f.get("Granja")): _texto(f.get("Nombre")) for f in farms}
             if res["status"] == "ok":
                 pedido["Granja"] = res["value"]
             elif res["status"] == "ambiguous":
@@ -1536,6 +1553,91 @@ class PedidoPiensoAgent:
             "Lineas": lineas,
             "Observaciones": _texto(pedido.get("Observaciones")),
         }
+
+    # ------------------------------------------------------------------
+    # Opcional 5: mensaje informativo de la granja
+    # ------------------------------------------------------------------
+    def _mensaje_info_granja(self, granja):
+        """Texto y voz cortos con la situación de la granja, o None.
+        Persona 1: el mensaje. Los datos salen de infoGranja() (Persona 3)."""
+        try:
+            info = self.infoGranja(granja)
+        except Exception as exc:
+            self.log("info granja %s no disponible: %s", granja, exc)
+            return None
+        if not info:
+            return None
+        nombre = self._nombres_granja.get(granja) or f"La granja {granja}"
+
+        if info["tipo"] == "MADRES":
+            silos = info.get("silos") or []
+            if not silos:
+                return None
+            reparto = ", ".join(f"silo {s} {p}" for s, p in silos)
+            return f"{nombre} es de madres: {reparto}.", f"{nombre}, granja de madres."
+
+        etapa, pienso, pendiente = info.get("etapa"), info.get("pienso"), info.get("pendiente")
+        if etapa is None:
+            return None
+        pienso_txt = f" ({pienso})" if pienso else ""
+        pendiente_txt = f" Quedan {_fmt_kg(pendiente)} kg previstos." if pendiente is not None else ""
+        voz_pendiente = f", quedan {_fmt_kg(pendiente)} kilos" if pendiente is not None else ""
+        return (
+            f"{nombre} va por la etapa {etapa}{pienso_txt}.{pendiente_txt}",
+            f"{nombre}: etapa {etapa}{voz_pendiente}.",
+        )
+
+    def infoGranja(self, granja):
+        """Datos para el mensaje informativo de la granja (opcional 5).
+
+        TODO Persona 3: revisar o sustituir. Versión mínima que reutiliza los
+        helpers de validatePedido. Devuelve:
+          ENGORDE: {"tipo": "ENGORDE", "etapa": int, "pienso": str|None,
+                    "pendiente": float|None}   # pendiente = Prevista - Real (>= 0)
+          MADRES:  {"tipo": "MADRES", "silos": [(silo, pienso), ...]}
+          None si no se puede calcular.
+        """
+        programa, error = self._consultar_programa(granja)
+        if error:
+            return None
+        filas = self._filas_de_la_granja(programa.get("rows") or [], granja)
+        tipo = _texto(programa.get("program_type")).upper()
+
+        if tipo == "MADRES":
+            silos = sorted(
+                {(_entero(f.get("Silo")), _texto(f.get("Pienso"))) for f in filas if _entero(f.get("Silo")) is not None}
+            )
+            return {"tipo": "MADRES", "silos": silos}
+        if tipo != "ENGORDE":
+            return None
+
+        por_etapa = {}
+        for fila in filas:
+            etapa = _entero(fila.get("Etapa"))
+            if etapa is not None:
+                por_etapa.setdefault(etapa, []).append(fila)
+        if not por_etapa:
+            return None
+        actual = _etapa_actual(por_etapa)
+        filas_actual = por_etapa.get(actual, [])
+
+        # Pienso principal de la etapa: el que el catálogo marca como Principal.
+        pienso = None
+        piensos, error = self._consultar_lista("get_piensos", "piensos")
+        principales = {
+            _texto(p.get("Pienso")) for p in (piensos or []) if isinstance(p, dict) and p.get("Principal") is True
+        }
+        candidatos = [_texto(f.get("Pienso")) for f in filas_actual if _texto(f.get("Pienso"))]
+        for codigo in candidatos:
+            if codigo in principales:
+                pienso = codigo
+                break
+        if pienso is None and candidatos:
+            pienso = candidatos[0]
+
+        limites = _limites_de_etapa(filas_actual)
+        pendiente = max(0.0, limites["prevista"] - limites["real"]) if limites else None
+        return {"tipo": "ENGORDE", "etapa": actual, "pienso": pienso, "pendiente": pendiente}
 
     def handle_info_state(self, estado):
         model_parms = self.chatGPTResponse["ModelParms"]
