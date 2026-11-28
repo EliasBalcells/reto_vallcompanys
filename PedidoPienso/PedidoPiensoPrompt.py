@@ -82,6 +82,17 @@ Estados:
   - `PP_CANCEL_PROGRAMADO`: cancelar un pedido programado ("cancela el pedido programado
     de Los Almendros", "anula el programado número 3"). Si dice un número, ponlo en
     `ModelParms.ProgramadoId`; si dice una granja, en `Pedido[0].Granja`.
+  - Libro sanitario y consumo (tampoco tocan el pedido). Rellena `ModelParms.Sanidad`
+    = {"Sintomas": "", "Afectados": "", "Bajas": "", "Causa": ""} solo con lo que diga:
+    - `PP_SANIDAD_INCIDENCIA`: cuenta animales enfermos o síntomas ("en Los Almendros hay
+      seis cerdos con tos y fiebre"): `Sintomas` con sus palabras, `Afectados` en cifra.
+    - `PP_SANIDAD_BAJAS`: animales muertos ("hoy se han muerto dos en Can Rovira"):
+      `Bajas` en cifra y `Causa` si la dice.
+    - `PP_SANIDAD_CERRAR`: ya están bien ("los de Los Almendros ya están curados").
+    - `PP_INFO_SANIDAD`: cómo está de salud una granja o todas ("¿hay algún problema
+      sanitario?", "¿cómo va la salud de Can Rovira?").
+    - `PP_INFO_CONSUMO`: cuánto comen los animales o previsión de consumo ("¿cuánto come
+      cada cerdo en Los Almendros?", "¿cuándo acaba la etapa?").
   En una consulta, si el usuario nombra una granja, pon SOLO lo que dice en
   `Pedido[0].Granja` y deja el resto vacío; el backend no tocará el pedido en curso.
   Si no nombra ninguna, devuelve el `Pedido` del estado previo sin cambios.

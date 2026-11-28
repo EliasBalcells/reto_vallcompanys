@@ -45,6 +45,45 @@ def crear_blueprint(brain_api_factory, logger=None):
             fila.pop("pedidos", None)  # el detalle no hace falta en el panel
         return jsonify({"pedidos": store.list_pedidos(), "programados": prog})
 
+    @bp.route("/api/sanidad", methods=["GET"])
+    def api_sanidad():
+        """Libro sanitario: incidencias abiertas y bajas del lote activo por granja."""
+        from PedidoPienso import sanidad
+
+        api = brain_api_factory()
+        granjas = []
+        try:
+            for farm in api["get_farms"]().get("farms") or []:
+                g = farm["Granja"]
+                lotes = api["get_farm_lots"](g).get("lots") or []
+                activo = next((l for l in lotes if l.get("Estado") is True), None)
+                fila = {"granja": g, "nombre": farm.get("Nombre"), "incidencias": sanidad.incidencias_abiertas(g)}
+                if activo:
+                    total, pct_lote, semana, _, alerta = sanidad.resumen_bajas(g, activo["Lote"], int(activo.get("Cantidad") or 0))
+                    fila.update({"lote": activo["Lote"], "animales": activo.get("Cantidad"), "bajas": total,
+                                 "bajas_pct": round(pct_lote, 2), "bajas_semana": semana, "alerta": alerta})
+                granjas.append(fila)
+            return jsonify({"granjas": granjas})
+        except Exception as exc:
+            if logger:
+                logger.exception("dashboard: libro sanitario")
+            return jsonify({"granjas": [], "error": str(exc)}), 502
+
+    @bp.route("/api/consumo", methods=["GET"])
+    def api_consumo():
+        """Previsión de consumo por animal de cada granja vigente."""
+        from PedidoPienso import consumo
+
+        api = brain_api_factory()
+        salida = []
+        for farm in api["get_farms"]().get("farms") or []:
+            try:
+                datos = consumo.calcular(api, farm["Granja"]) or {}
+            except Exception as exc:
+                datos = {"error": str(exc)}
+            salida.append(dict(datos, granja=farm["Granja"], nombre=farm.get("Nombre")))
+        return jsonify({"granjas": salida})
+
     @bp.route("/api/granjas", methods=["GET"])
     def api_granjas():
         try:
