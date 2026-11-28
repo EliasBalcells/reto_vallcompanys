@@ -162,6 +162,20 @@ def crear_blueprint(brain_api_factory, logger=None):
             return jsonify({"presentes": [], "error": str(exc)}), 502
         return jsonify({"presentes": gente, "aviso": presencia.AVISO})
 
+    @bp.route("/api/mensajes", methods=["GET"])
+    def api_mensajes():
+        """Mensajes enviados desde el reloj a otros trabajadores (simulado)."""
+        from PedidoPienso import mensajes
+
+        api = brain_api_factory()
+        try:
+            farms = [f for f in api["get_farms"]().get("farms") or [] if f.get("Vigente") is not False]
+            return jsonify({"mensajes": mensajes.listar(farms), "aviso": mensajes.AVISO})
+        except Exception as exc:
+            if logger:
+                logger.exception("dashboard: mensajes")
+            return jsonify({"mensajes": [], "error": str(exc)}), 502
+
     @bp.route("/api/granjas", methods=["GET"])
     def api_granjas():
         try:

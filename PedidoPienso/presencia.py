@@ -43,6 +43,8 @@ _NOMBRES = [
     "Marc Soler", "Anna Ferrer", "David Prat", "Clara Font", "Sergi Vila", "Irene Camps", "Albert Pons",
     "Sílvia Grau", "Toni Riera", "Gemma Costa", "Xavi Bosch", "Rosa Mir", "Joan Sala", "Paula Gil",
     "Raúl Ortega", "Lucía Moreno", "Iván Navarro", "Carmen Ruiz", "Hugo Romero", "Sara Ortiz",
+    "Pol Casals", "Júlia Torrent", "Àlex Bonet", "Eva Sanz", "Martí Coll", "Noelia Pastor", "Bruno Lara",
+    "Aina Rovira", "Dani Esteve", "Olga Castell", "Gerard Pla", "Inés Marín", "Quim Sole", "Teresa Vall",
 ]
 _VETERINARIOS = ["Dra. Alba Llorens", "Dr. Enric Capdevila"]
 
@@ -76,8 +78,9 @@ def preparar(farms):
             plantel[g] = []
             for puesto in puestos:
                 emp_id = 100 + i
-                nombre = _NOMBRES[i % len(_NOMBRES)]
-                conn.execute("INSERT OR IGNORE INTO tempo_empleados VALUES (?, ?, ?, ?)", (emp_id, nombre, puesto, g))
+                nombre = _NOMBRES[i] if i < len(_NOMBRES) else f"{_NOMBRES[i % len(_NOMBRES)]} {i // len(_NOMBRES) + 1}"
+                # REPLACE: así una base creada antes se corrige si cambia la lista de nombres.
+                conn.execute("INSERT OR REPLACE INTO tempo_empleados VALUES (?, ?, ?, ?)", (emp_id, nombre, puesto, g))
                 plantel[g].append((emp_id, puesto))
                 i += 1
         for j, nombre in enumerate(_VETERINARIOS):

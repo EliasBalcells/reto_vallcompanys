@@ -72,6 +72,10 @@ export type PlanGranja = {
   granja: string; nombre: string; localidad?: string; tipo?: string; consumo_dia?: number; total?: number;
   capacidad?: number; dias?: number | null; silos: PlanSilo[]; error?: string;
 };
+export type Mensaje = {
+  id: number; creado: string; remitente: string; destinatario: string; granja: string | null;
+  texto: string; estado: "pendiente" | "entregado" | string; entregado: string | null; via: string | null;
+};
 export type Presente = { id: number; nombre: string; puesto: string; granja: string; desde: string };
 export type Programado = { id: number; ejecutar: string; granja: string; kilos: number; estado: string; resultado: string };
 
@@ -88,6 +92,7 @@ export interface DashboardData {
   programados?: Programado[];
   silos?: PlanGranja[];
   presentes?: Presente[];
+  mensajes?: Mensaje[];
 }
 
 export interface GlassyDashboardProps {
@@ -495,6 +500,7 @@ const dashboardStyles = `
 tr[data-primera] td { border-top-width: 2px; }
 .gd-personal { display: grid; gap: 2px; }
 .gd-personal small { white-space: nowrap; color: var(--gd-muted); }
+.gd-mensaje-texto { white-space: normal !important; max-inline-size: 42ch; }
 .gd-empty { padding: 12px 3px; color: var(--gd-muted); font-size: 12px; }
 
 .gd-app [data-tone="ink"] { --gd-series: var(--gd-graph-ink); }
@@ -1679,7 +1685,28 @@ function FarmsView({ model, data }: { model: Model; data: DashboardData }) {
   </div>;
 }
 
-function OperationsView({ work, inspect }: { work: WorkItem[]; inspect: (item: WorkItem) => void }) {
+function MensajesPanel({ data }: { data: DashboardData }) {
+  const lista = data.mensajes ?? [];
+  const nombre = (codigo: string | null) => codigo ? data.granjas.find(g => g.granja === codigo)?.nombre ?? codigo : "—";
+  return <Panel title="Mensajes al personal" subtitle="Enviados por voz desde el reloj. Se entregan al momento si la persona ha fichado, o cuando fiche la entrada. Mensajería simulada." className="gd-activity">
+    <div className="gd-table-scroll">
+      <table><thead><tr><th scope="col">Enviado</th><th scope="col">Para</th><th scope="col">Granja</th><th scope="col">Mensaje</th><th scope="col">Estado</th></tr></thead>
+        <tbody>{lista.map(m => <tr key={m.id}>
+          <td>{m.creado.slice(11, 16)}<br /><small>{m.creado.slice(8, 10)}/{m.creado.slice(5, 7)}</small></td>
+          <td>{m.destinatario}</td>
+          <td>{nombre(m.granja)}</td>
+          <td className="gd-mensaje-texto">«{m.texto}»</td>
+          <td>{m.estado === "entregado"
+            ? <><Badge label="Entregado" tone="teal" /><br /><small>{m.entregado?.slice(11, 16)}{m.via === "al fichar" ? " · al fichar" : ""}</small></>
+            : <><Badge label="Pendiente" tone="ink" /><br /><small>se entrega al fichar</small></>}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+    {lista.length === 0 && <p className="gd-empty" role="status">Aún no se ha enviado ningún mensaje. Prueba con el reloj: «Dile a Marta Ribes que revise el silo 2».</p>}
+  </Panel>;
+}
+
+function OperationsView({ work, inspect, data }: { work: WorkItem[]; inspect: (item: WorkItem) => void; data: DashboardData }) {
   const [filter, setFilter] = useState<WorkStatus | "Todas las columnas">("Todas las columnas");
   const count = (status: WorkStatus) => work.filter(item => item.status === status).length;
   const lanes = filter === "Todas las columnas" ? workStatuses : [filter];
@@ -1710,6 +1737,7 @@ function OperationsView({ work, inspect }: { work: WorkItem[]; inspect: (item: W
         })}
       </div>
     </Panel>
+    <MensajesPanel data={data} />
   </div>;
 }
 
@@ -1915,7 +1943,7 @@ function GlassyDashboard({
               {view === "trends" && <TrendsView model={model} download={downloadReport} />}
               {view === "farms" && <FarmsView model={model} data={data} />}
               {view === "silos" && <SilosView data={data} now={now} />}
-              {view === "operations" && <OperationsView work={work} inspect={inspect} />}
+              {view === "operations" && <OperationsView work={work} inspect={inspect} data={data} />}
             </div>
           </div>
         </main>
