@@ -130,14 +130,14 @@ Dentro de PedidoPienso, sin tocar el pedido en curso:
 - El informe junta incidencias y bajas del libro sanitario, el tiempo de hoy y mañana, los pedidos programados y los creados hoy.
 - Panel: `/dashboard/api/tiempo` y `/dashboard/api/parte`.
 
-## Recomendaciones y avisos (funcionalidad adicional)
+## Recomendaciones y alertas (funcionalidad adicional)
 
 Dentro de PedidoPienso, tres consultas sobre las mismas granjas. Solo informan y sugieren: nunca crean nada.
 
 | Di al reloj | Responde |
 |---|---|
-| «¿Qué avisos hay?» | Las granjas por nivel y el motivo: «1 crítica: Can Rovira (stock para unos 3 días). 3 a revisar: El Encinar (…); … 1 puede avanzar: Los Olivos (etapa 3 completada). Sin lote activo: La Pradera.» |
-| «¿Qué aviso hay en Can Rovira?» | El detalle de esa granja: nivel, todos los motivos y el tiempo |
+| «¿Qué alertas hay?» | Las granjas por nivel y el motivo: «1 crítica: Can Rovira (stock para unos 3 días). 3 a revisar: El Encinar (…); … 1 puede avanzar: Los Olivos (etapa 3 completada). Sin lote activo: La Pradera.» |
+| «¿Qué alerta hay en Can Rovira?» | El detalle de esa granja: nivel, todos los motivos y el tiempo |
 | «¿Qué me recomiendas?» | Qué hacer, por orden: «1. Can Rovira: pide 11.000 kg de CM-40 al silo 3. 2. El Encinar: …». «¿Qué hago en Los Almendros?» da solo esa granja |
 
 | Nivel | Cuándo |
@@ -151,7 +151,8 @@ Dentro de PedidoPienso, tres consultas sobre las mismas granjas. Solo informan y
 - Lo decide el código (`PedidoPienso/recomendaciones.py`); el LLM solo interpreta la pregunta. El pedido sugerido pasa por `validatePedido`, así que cumple las mismas reglas que uno dictado.
 - **Stock simulado** (`PedidoPienso/stock.py`): Brain no da el nivel de los silos, así que se inventa en la base local (`brain_local`). Cada silo arranca con un nivel repetible y baja cada día según los animales vivos (2,4 kg por animal de engorde, 3,0 de madres). Las respuestas lo dicen: «Stock simulado».
 - **Escritura doble:** al crear un pedido, primero se crea en Brain y solo si Brain lo acepta se apunta la entrega en el stock local. Si falla lo local, el pedido ya está creado y solo queda un aviso en el log.
-- Panel: `/dashboard/api/recomendaciones` (hallazgos, `avisos` y `texto` con las recomendaciones).
+- Di «alertas», no «avisos»: «aviso» también es un recordatorio y Brain puede mandar la frase a Recordatorios.
+- Panel: `/dashboard/api/recomendaciones` (hallazgos, `avisos` (las alertas) y `texto` con las recomendaciones).
 - «¿Cómo va todo?» como primera frase la responde Brain (no sabe a qué agente mandarla): usad «hazme un informe de las granjas».
 
 ## Panel web de pedidos

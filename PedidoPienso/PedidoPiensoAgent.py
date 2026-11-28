@@ -84,7 +84,7 @@ def pide_parte(texto):
     return bool(PARTE_RE.search(normalize(texto)))
 
 
-# Peticiones claras de avisos o de recomendaciones. Misma red de seguridad que el parte.
+# Peticiones claras de alertas («avisos» también) o de recomendaciones. Misma red de seguridad que el parte.
 RECOMENDACIONES_RE = re.compile(
     r"\b(que me recomiendas|que recomiendas|recomendacion(es)?|recomiendame|que deberia pedir|que debo pedir|"
     r"que tengo que pedir|que hay que pedir|que toca pedir|que pido hoy|que hago hoy|que toca hoy|prioridades)\b"
@@ -3601,7 +3601,7 @@ class PedidoPiensoAgent:
     # Recomendaciones y avisos (funcionalidad adicional). Solo sugieren: nunca crean nada.
     # ------------------------------------------------------------------
     def _avisos_y_recomendaciones(self, estado):
-        """«¿Qué avisos hay?» (qué pasa) y «¿qué me recomiendas?» (qué hacer), general o de una granja."""
+        """«¿Qué alertas hay?» (qué pasa) y «¿qué me recomiendas?» (qué hacer), general o de una granja."""
         avisos = estado == "PP_INFO_AVISOS"
         try:
             hallazgos = recomendaciones.analizar(
@@ -3609,7 +3609,7 @@ class PedidoPiensoAgent:
             )
         except Exception as exc:
             self.log("recomendaciones no disponibles: %s", exc)
-            return "No he podido preparar los avisos ahora.", "No he podido preparar los avisos."
+            return "No he podido preparar las alertas ahora.", "No he podido preparar las alertas."
         if getattr(self, "_granja_consulta", ""):  # solo la granja que nombra, no la del pedido en curso
             granja, aviso = self._granja_para_consulta(obligatoria=False)
             if aviso:

@@ -1,4 +1,4 @@
-"""Recomendaciones y avisos: qué granja necesita qué hoy.
+"""Recomendaciones y alertas: qué granja necesita qué hoy.
 
 Junta datos reales de Brain (lotes, programa, silos), el libro sanitario y el
 tiempo con el stock simulado (PedidoPienso/stock.py). Es el código quien decide
@@ -6,7 +6,7 @@ el nivel de cada granja; el LLM solo interpreta la pregunta. Nunca crea nada:
 solo sugiere un pedido (ya validado) y el usuario decide si lo pide.
 
 Dos consultas distintas sobre los mismos hallazgos:
-  avisos          qué pasa en cada granja (nivel y motivo), sin decir qué hacer
+  alertas         qué pasa en cada granja (nivel y motivo), sin decir qué hacer
   recomendaciones qué hacer ahora, en orden, con el pedido sugerido
 
 Niveles, de más a menos urgente:
@@ -138,10 +138,10 @@ _TITULO = {CRITICO: "crítica{s}", REVISAR: "a revisar", AVANZAR: "puede{n} avan
 
 
 def avisos(hallazgos):
-    """«¿Qué avisos hay?»: qué granjas hay en cada nivel y por qué, sin decir qué hacer."""
+    """«¿Qué alertas hay?»: qué granjas hay en cada nivel y por qué, sin decir qué hacer."""
     por_nivel = {n: [h for h in hallazgos if h["nivel"] == n] for n in ORDEN}
     if not any(por_nivel[n] for n in (CRITICO, REVISAR, AVANZAR, BLOQUEADA)):
-        return "Sin avisos: todas las granjas están al día.", "Sin avisos."
+        return "Sin alertas: todas las granjas están al día.", "Sin alertas."
     texto, voz = [], []
     for nivel in (CRITICO, REVISAR, AVANZAR):
         hs = por_nivel[nivel]
@@ -161,9 +161,9 @@ def avisos(hallazgos):
 
 
 def aviso_granja(h):
-    """«¿Qué aviso hay en X?»: el nivel, todos los motivos y el tiempo de esa granja."""
+    """«¿Qué alerta hay en X?»: el nivel, todos los motivos y el tiempo de esa granja."""
     if not h["motivos"]:
-        texto, voz = f"{h['nombre']} (al día): sin avisos.", f"{h['nombre']}: sin avisos."
+        texto, voz = f"{h['nombre']} (al día): sin alertas.", f"{h['nombre']}: sin alertas."
     else:
         texto = f"{h['nombre']} ({ETIQUETA[h['nivel']]}): " + "; ".join(h["motivos"]) + "."
         voz = f"{h['nombre']}: {ETIQUETA[h['nivel']]}, " + "; ".join(h["motivos"]) + "."
