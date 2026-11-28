@@ -6,6 +6,10 @@ paralelo: las 9 granjas una detrás de otra tardan unos 8 s.
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 
+import requests
+
+import config
+
 from common.brain_cache import cached_call
 from PedidoPienso.PedidoPiensoAgent import (
     _entero,
@@ -108,3 +112,25 @@ def resumen_granjas(brain_api):
     farms = [f for f in farms if isinstance(f, dict) and f.get("Vigente") is True]
     with ThreadPoolExecutor(max_workers=8) as pool:
         return list(pool.map(lambda f: _resumen_granja(brain_api, f), farms))
+
+
+def recordatorios_pendientes(limite=50):
+    """Alarmas pendientes de este reloj, solo lectura. Brain las lista por device_id."""
+    respuesta = requests.get(
+        config.BRAIN_BASE_URL.rstrip("/") + "/participant_api/reminders",
+        params={"device_id": config.DEVICE_ID, "include_closed": 0, "limit": int(limite)},
+        headers={"X-Brain-Participant-Token": config.BRAIN_TOKEN, "X-Device-Id": config.DEVICE_ID},
+        timeout=config.HTTP_TIMEOUT_SECONDS,
+    )
+    respuesta.raise_for_status()
+    return [
+        {
+            "reminder_id": _texto(r.get("reminder_id")),
+            "scheduled_at": _texto(r.get("scheduled_at")),
+            "status": _texto(r.get("status")),
+            "text": _texto(r.get("text")),
+            "tone": _texto(r.get("tone")),
+        }
+        for r in respuesta.json().get("reminders") or []
+        if isinstance(r, dict)
+    ]

@@ -99,6 +99,8 @@ Con `app.py` en marcha, abre **http://127.0.0.1:5000/dashboard** (o la URL de ng
 - **Pedidos**: los que crea el agente aparecen al momento (refresca cada 3 s), con líneas por pienso y silo.
 - **Granjas vigentes**: lote (animales y días), etapa actual con mínimo y máximo, y silos con lo que llevó el último pedido.
 
+**Panel «glassy»** (React + shadcn, de [docs/dashboardstyle.md](docs/dashboardstyle.md)): **http://127.0.0.1:5000/dashboard/glass/**. Cuatro vistas (centro de mando, tendencias, granjas, recordatorios y avisos) con tema claro y oscuro, que se actualizan solas cada 30 s. Está compilado en `dashboard/static/glass/`, así que no hace falta Node para usarlo; cómo modificarlo, en [dashboard-ui/README.md](dashboard-ui/README.md).
+
 Brain no permite listar pedidos, así que el panel solo muestra los creados por este servidor desde que existe el panel. Se guardan en `dashboard/data/pedidos.sqlite3`, que no se sube a git. Si la demo se hace desde otro ordenador, el panel empieza vacío.
 
 ## Guion de demo (5 minutos)
