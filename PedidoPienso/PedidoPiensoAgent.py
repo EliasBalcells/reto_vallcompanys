@@ -759,6 +759,9 @@ class PedidoPiensoAgent:
             "Message_voice": _texto(respuesta.get("Message_voice")),
         }
         parms = self.chatGPTResponse["ModelParms"]
+        # Última granja de la que se pidió la alerta: «¿qué me recomiendas?» se refiere a ella.
+        if _texto(prev_parms.get("UltimaGranja")):
+            parms["UltimaGranja"] = _texto(prev_parms.get("UltimaGranja"))
         self._programado = None
         self._programado_id = _texto(model_parms.get("ProgramadoId"))
 
@@ -3601,8 +3604,17 @@ class PedidoPiensoAgent:
     # Recomendaciones y avisos (funcionalidad adicional). Solo sugieren: nunca crean nada.
     # ------------------------------------------------------------------
     def _avisos_y_recomendaciones(self, estado):
-        """«¿Qué alertas hay?» (qué pasa) y «¿qué me recomiendas?» (qué hacer), general o de una granja."""
+        """«¿Qué alertas hay?» (estado de cada granja), «¿qué alerta hay en X?» (estado y
+        descripción) y «¿qué me recomiendas?» (qué hacer; tras una alerta, de esa granja)."""
         avisos = estado == "PP_INFO_AVISOS"
+        parms = self.chatGPTResponse["ModelParms"]
+        granja = None
+        if getattr(self, "_granja_consulta", ""):  # solo la granja que nombra, no la del pedido en curso
+            granja, aviso = self._granja_para_consulta(obligatoria=False)
+            if aviso:
+                return aviso, aviso
+        elif not avisos:
+            granja = parms.get("UltimaGranja") or None
         try:
             hallazgos = recomendaciones.analizar(
                 recomendaciones.reunir(self.brain_api, log=self.log), proponer=None if avisos else self._proponer_pedido
@@ -3610,15 +3622,17 @@ class PedidoPiensoAgent:
         except Exception as exc:
             self.log("recomendaciones no disponibles: %s", exc)
             return "No he podido preparar las alertas ahora.", "No he podido preparar las alertas."
-        if getattr(self, "_granja_consulta", ""):  # solo la granja que nombra, no la del pedido en curso
-            granja, aviso = self._granja_para_consulta(obligatoria=False)
-            if aviso:
-                return aviso, aviso
-            elegido = next((h for h in hallazgos if h["granja"] == granja), None)
-            if not elegido:
-                return f"{self._nombre_granja(granja)} no está entre las granjas vigentes.", "No está entre las vigentes."
-            return recomendaciones.aviso_granja(elegido) if avisos else recomendaciones.recomendacion_granja(elegido)
-        return recomendaciones.avisos(hallazgos) if avisos else recomendaciones.recomendaciones(hallazgos)
+        if avisos:
+            if granja:
+                parms["UltimaGranja"] = granja
+            else:
+                parms.pop("UltimaGranja", None)  # alertas generales: la recomendación vuelve a ser general
+        if not granja:
+            return recomendaciones.avisos(hallazgos) if avisos else recomendaciones.recomendaciones(hallazgos)
+        elegido = next((h for h in hallazgos if h["granja"] == granja), None)
+        if not elegido:
+            return f"{self._nombre_granja(granja)} no está entre las granjas vigentes.", "No está entre las vigentes."
+        return recomendaciones.aviso_granja(elegido) if avisos else recomendaciones.recomendacion_granja(elegido)
 
     def _proponer_pedido(self, ficha):
         """Pedido sugerido para una granja con poco stock, ya validado; None si no hay uno razonable."""

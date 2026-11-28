@@ -69,26 +69,30 @@ def reunir(brain_api, ahora=None, log=None):
 
 
 def _motivos(d):
-    """[(nivel, motivo, acción)] de una granja. La acción es None cuando es un pedido (lo calcula ``proponer``)."""
+    """[(nivel, motivo, acción, razón)] de una granja.
+
+    La acción es None si es un pedido (lo calcula ``proponer``); la razón explica
+    la acción en la recomendación («…, porque solo queda stock para 3 días»).
+    """
     cons, st = d["consumo"], d["stock"]
     if not cons:
-        return [(BLOQUEADA, "no tiene lote activo, no se puede pedir", None)]
+        return [(BLOQUEADA, "no tiene lote activo, no se puede pedir", None, None)]
     salida = []
-    if st and st["dias"] is not None:
-        if st["dias"] <= DIAS_CRITICO:
-            salida.append((CRITICO, f"stock para {_dias_texto(st['dias'])}", None))
-        elif st["dias"] <= DIAS_PRONTO:
-            salida.append((REVISAR, f"stock para {_dias_texto(st['dias'])}", None))
+    if st and st["dias"] is not None and st["dias"] <= DIAS_PRONTO:
+        nivel = CRITICO if st["dias"] <= DIAS_CRITICO else REVISAR
+        salida.append((nivel, f"stock para {_dias_texto(st['dias'])}", None,
+                       f"solo queda stock para {_dias_texto(st['dias'])}"))
     if d["bajas"] and d["bajas"]["alerta"]:
         salida.append((CRITICO, f"bajas por encima de lo normal ({sanidad.pct(d['bajas']['pct'])} del lote)",
-                       "avisa al veterinario por las bajas"))
+                       "avisa al veterinario", f"las bajas están por encima de lo normal ({sanidad.pct(d['bajas']['pct'])} del lote)"))
     if d["incidencias"]:
         n = len(d["incidencias"])
         salida.append((REVISAR, f"{n} incidencia{'s' if n > 1 else ''} sanitaria{'s' if n > 1 else ''} abierta{'s' if n > 1 else ''}",
-                       "revisa con el veterinario la incidencia abierta"))
+                       "revisa los animales con el veterinario",
+                       f"hay {n} incidencia{'s' if n > 1 else ''} sanitaria{'s' if n > 1 else ''} abierta{'s' if n > 1 else ''}"))
     if cons.get("pienso_siguiente") and cons.get("pendiente_etapa") == 0:
         salida.append((AVANZAR, f"etapa {cons['etapa']} completada: toca {cons['pienso_siguiente']}",
-                       f"pasa al siguiente pienso, {cons['pienso_siguiente']}"))
+                       f"pasa al siguiente pienso, {cons['pienso_siguiente']}", f"la etapa {cons['etapa']} ya está completa"))
     return salida
 
 
@@ -102,20 +106,21 @@ def analizar(fichas, proponer=None):
     for d in fichas:
         motivos = sorted(_motivos(d), key=lambda m: ORDEN[m[0]])
         nivel = motivos[0][0] if motivos else AL_DIA
-        pedido = None
-        if proponer and any(t.startswith("stock") for n, t, _ in motivos if n in (CRITICO, REVISAR)):
-            pedido = proponer(d)
-        acciones = [a for _, _, a in motivos if a]
-        if pedido:
-            acciones.insert(0, f"pide {_kg(pedido['kilos'])} kg de {pedido['pienso']} al silo {pedido['silo']}")
-        elif any(t.startswith("stock") for _, t, _ in motivos):
-            acciones.insert(0, "revisa el stock y prepara un pedido")
+        pedido = proponer(d) if proponer and any(t.startswith("stock") for _, t, _, _ in motivos) else None
+        pasos = []  # [{"accion", "razon"}] en orden de urgencia
+        for _, texto, accion, razon in motivos:
+            if texto.startswith("stock"):
+                accion = (f"pide {_kg(pedido['kilos'])} kg de {pedido['pienso']} al silo {pedido['silo']}"
+                          if pedido else "revisa el stock y prepara un pedido")
+            if accion:
+                pasos.append({"accion": accion, "razon": razon})
+        st = d["stock"]
         hallazgos.append({
             "granja": d["granja"], "nombre": d["nombre"], "tipo": d["tipo"], "nivel": nivel,
-            "motivos": [t for _, t, _ in motivos], "acciones": acciones,
+            "motivos": [t for _, t, _, _ in motivos], "acciones": [p["accion"] for p in pasos], "pasos": pasos,
             "notas": [tiempo.frase_alerta(a) for a in d["tiempo"][:2]], "pedido": pedido,
-            "stock": d["stock"] and {"dias": d["stock"]["dias"], "total": d["stock"]["total"],
-                                     "capacidad": d["stock"]["capacidad"]},
+            "stock": st and {"dias": st["dias"], "total": st["total"], "capacidad": st["capacidad"],
+                             "consumo_dia": st["consumo_dia"]},
         })
     hallazgos.sort(key=lambda h: (ORDEN[h["nivel"]], h["nombre"]))
     return hallazgos
@@ -133,40 +138,43 @@ def _simulado(hallazgos):
     return " Stock simulado." if any(m.startswith("stock") for h in hallazgos for m in h["motivos"]) else ""
 
 
-# ---------------------------------------------------------------- avisos
-_TITULO = {CRITICO: "crítica{s}", REVISAR: "a revisar", AVANZAR: "puede{n} avanzar"}
+# ---------------------------------------------------------------- alertas
+_ESTADO = {CRITICO: "Crítico", REVISAR: "Revisar", AVANZAR: "Puede avanzar", BLOQUEADA: "Bloqueada", AL_DIA: "Al día"}
+
+
+def _frase(texto):
+    return texto[:1].upper() + texto[1:]
 
 
 def avisos(hallazgos):
-    """«¿Qué alertas hay?»: qué granjas hay en cada nivel y por qué, sin decir qué hacer."""
-    por_nivel = {n: [h for h in hallazgos if h["nivel"] == n] for n in ORDEN}
+    """«¿Qué alertas hay?»: solo el estado de cada granja, de más a menos urgente."""
+    por_nivel = {n: [h["nombre"] for h in hallazgos if h["nivel"] == n] for n in ORDEN}
     if not any(por_nivel[n] for n in (CRITICO, REVISAR, AVANZAR, BLOQUEADA)):
         return "Sin alertas: todas las granjas están al día.", "Sin alertas."
-    texto, voz = [], []
-    for nivel in (CRITICO, REVISAR, AVANZAR):
-        hs = por_nivel[nivel]
-        if not hs:
-            continue
-        titulo = _TITULO[nivel].format(s="s" if len(hs) > 1 else "", n="n" if len(hs) > 1 else "")
-        texto.append(f"{len(hs)} {titulo}: " + "; ".join(f"{h['nombre']} ({h['motivos'][0]})" for h in hs) + ".")
-        # En voz, el motivo solo de las críticas: del resto, solo los nombres.
-        quienes = "; ".join(f"{h['nombre']}, {h['motivos'][0]}" for h in hs) if nivel == CRITICO else _lista([h["nombre"] for h in hs])
-        voz.append(f"{len(hs)} {titulo}: {quienes}.")
-    if por_nivel[BLOQUEADA]:
-        texto.append(f"Sin lote activo: {_lista([h['nombre'] for h in por_nivel[BLOQUEADA]])}.")
-        voz.append(texto[-1])
+    texto = " ".join(f"{_ESTADO[n]}: {_lista(nombres)}." for n, nombres in por_nivel.items() if nombres)
+    # En voz, las que están al día solo se cuentan.
+    voz = " ".join(f"{_ESTADO[n]}: {_lista(nombres)}." for n, nombres in por_nivel.items() if nombres and n != AL_DIA)
     if por_nivel[AL_DIA]:
-        texto.append(f"{len(por_nivel[AL_DIA])} al día.")
-    return " ".join(texto) + _simulado(hallazgos), " ".join(voz)
+        voz += f" {len(por_nivel[AL_DIA])} al día."
+    return texto, voz
+
+
+def _descripcion(h, motivo):
+    st = h["stock"]
+    if motivo.startswith("stock") and st:
+        pct = round(100 * st["total"] / st["capacidad"]) if st["capacidad"] else 0
+        return (f"{_frase(motivo)}: quedan {_kg(st['total'])} de {_kg(st['capacidad'])} kg ({pct} %)"
+                f" y consume unos {_kg(st['consumo_dia'])} kg al día.")
+    return _frase(motivo) + "."
 
 
 def aviso_granja(h):
-    """«¿Qué alerta hay en X?»: el nivel, todos los motivos y el tiempo de esa granja."""
+    """«¿Qué alerta hay en X?»: el estado y después la descripción de cada alerta."""
+    estado = ETIQUETA[h["nivel"]]
     if not h["motivos"]:
-        texto, voz = f"{h['nombre']} (al día): sin alertas.", f"{h['nombre']}: sin alertas."
-    else:
-        texto = f"{h['nombre']} ({ETIQUETA[h['nivel']]}): " + "; ".join(h["motivos"]) + "."
-        voz = f"{h['nombre']}: {ETIQUETA[h['nivel']]}, " + "; ".join(h["motivos"]) + "."
+        return f"{h['nombre']}: al día. Sin alertas.", f"{h['nombre']}: al día, sin alertas."
+    texto = f"{h['nombre']}: {estado}. " + " ".join(_descripcion(h, m) for m in h["motivos"])
+    voz = f"{h['nombre']}: {estado}. " + " ".join(_frase(m) + "." for m in h["motivos"])
     if h["notas"]:
         texto += " Tiempo: " + "; ".join(h["notas"]) + "."
     return texto + _simulado([h]), voz
@@ -174,20 +182,22 @@ def aviso_granja(h):
 
 # --------------------------------------------------------- recomendaciones
 def recomendaciones(hallazgos, maximo=3):
-    """«¿Qué me recomiendas?»: qué hacer ahora, por orden de urgencia."""
-    con_accion = [h for h in hallazgos if h["acciones"]]
+    """«¿Qué me recomiendas?»: qué hacer ahora, por orden de urgencia, y por qué."""
+    con_accion = [h for h in hallazgos if h["pasos"]]
     if not con_accion:
         return "Nada que hacer hoy: todas las granjas están al día.", "Nada que hacer hoy."
-    frases = [f"{i}. {h['nombre']}: {'; '.join(h['acciones'])}." for i, h in enumerate(con_accion[:maximo], 1)]
+    frases = [f"{i}. {h['nombre']}: {h['pasos'][0]['accion']}, porque {h['pasos'][0]['razon']}."
+              for i, h in enumerate(con_accion[:maximo], 1)]
     if len(con_accion) > maximo:
-        resto = [h["nombre"] for h in con_accion[maximo:]]
-        frases.append(f"Después: {_lista(resto)}.")
-    voz = " ".join(f"{h['nombre']}: {h['acciones'][0]}." for h in con_accion[:2])
+        frases.append(f"Después: {_lista([h['nombre'] for h in con_accion[maximo:]])}.")
+    voz = " ".join(f"{h['nombre']}: {h['pasos'][0]['accion']}." for h in con_accion[:2])
     return "Te recomiendo: " + " ".join(frases) + _simulado(con_accion), "Te recomiendo. " + voz
 
 
 def recomendacion_granja(h):
-    if not h["acciones"]:
+    """Qué hacer en una granja, cada acción con su porqué."""
+    if not h["pasos"]:
         return f"{h['nombre']}: nada que hacer, está al día.", f"{h['nombre']}: nada que hacer."
-    texto = f"{h['nombre']}: {'; '.join(h['acciones'])}." + _simulado([h])
-    return texto, f"{h['nombre']}: {h['acciones'][0]}."
+    texto = f"{h['nombre']}: " + " ".join(f"{p['accion']}, porque {p['razon']}." for p in h["pasos"])
+    voz = f"{h['nombre']}: {h['pasos'][0]['accion']}, porque {h['pasos'][0]['razon']}."
+    return texto + _simulado([h]), voz
