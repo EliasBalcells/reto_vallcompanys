@@ -207,6 +207,31 @@ class FlujoTest(unittest.TestCase):
         self.assertEqual(r["agent_state"]["ModelParms"]["Estado"], "PP_CAPTURE")
         self.assertIn("5000", r["reply"])
 
+    def test_brain_caido_en_el_matching_no_revienta(self):
+        def boom(*args, **kwargs):
+            raise RuntimeError("Brain 502")
+
+        for nombre in ("get_farms", "get_piensos", "get_farm_silos"):
+            brain = FakeBrain()
+            brain[nombre] = boom
+            lineas = [{"Pienso": "crecimiento", "LineasPienso": [{"Kilos": "6000", "Silo": "1"}]}]
+            r = turno(brain, None, "x", llm("PP_CONFIRM", pedido("0009", lineas)))
+            self.assertEqual(r["agent_state"]["ModelParms"]["Estado"], "PP_CAPTURE", nombre)
+            self.assertIn("No he podido", r["reply"], nombre)
+            self.assertEqual(brain.creados, [], nombre)
+
+    def test_cancelar_una_linea_no_cierra_el_agente(self):
+        lineas = [{"Pienso": "CC-31", "LineasPienso": [{"Kilos": "6000", "Silo": "1"}]}]
+        for texto in ("cancela esa línea", "cancela el pienso", "no quiero salir todavía"):
+            r = turno(self.brain, None, texto, llm("PP_CAPTURE", pedido("0009", lineas)))
+            self.assertFalse(r["delete_conversation"], texto)
+            self.assertNotEqual(r["agent_state"]["ModelParms"]["Estado"], "PP_EXIT", texto)
+
+    def test_cancelar_el_pedido_entero_sale(self):
+        for texto in ("cancelar", "cancela", "cancela el pedido", "cancela todo", "salir"):
+            r = turno(self.brain, None, texto, llm("PP_CAPTURE", pedido("0009")))
+            self.assertTrue(r["delete_conversation"], texto)
+
     def test_respuesta_llm_rota_no_rompe(self):
         agent = PedidoPiensoAgent({"user_text": "hola"}, self.brain)
         agent.set_llm_response({"foo": "bar"})
@@ -293,3 +318,16 @@ class ResumenDivisionTest(unittest.TestCase):
         texto, _ = agent._resumen_pedidos([self._pedido(a), self._pedido(b)])
         self.assertIn("1) CC-31 20000 kg silo 1 (20000 kg). 2) CC-31 8000 kg silo 2 (8000 kg).", texto)
         self.assertIn("Total 28000 kg.", texto)
+
+
+class QuiereSalirTest(unittest.TestCase):
+    def test_frases(self):
+        from PedidoPienso.PedidoPiensoAgent import quiere_salir
+        salen = ["salir", "quiero salir", "cancela", "cancelar el pedido", "quiero cancelar el pedido",
+                 "cancélalo todo", "termina", "adiós", "cancela por favor"]
+        no_salen = ["cancela esa línea", "cancela el CC-31", "no quiero salir", "quita el silo 2",
+                    "cancela la línea del silo 3"]
+        for frase in salen:
+            self.assertTrue(quiere_salir(frase), frase)
+        for frase in no_salen:
+            self.assertFalse(quiere_salir(frase), frase)

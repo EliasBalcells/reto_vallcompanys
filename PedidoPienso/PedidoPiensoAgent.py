@@ -12,9 +12,27 @@ from PedidoPienso.matching import match_granja, match_pienso, match_silo, normal
 
 
 # Salida siempre posible (regla 10), aunque el LLM no la detecte.
-EXIT_RE = re.compile(
-    r"\b(salir|sal|salte|cancelar|cancela|cancelalo|terminar|termina|adios|volver al selector)\b"
+EXIT_RE = re.compile(r"\b(salir|sal|salte|terminar|termina|adios|volver al selector)\b")
+# «cancelar» solo cierra el agente si es lo único que se dice (o «el pedido»/«todo»).
+# «cancela esa línea» o «cancela el pienso» son correcciones, no una salida.
+CANCEL_RE = re.compile(
+    r"^(quiero |quisiera |vamos a |puedes |mejor )?(cancelar|cancela|cancelalo|cancelamos)"
+    r"(\s+(el|este|todo|pedido|esto|lo|por|favor))*$"
 )
+# «no quiero salir» no es una salida.
+NO_SALIR_RE = re.compile(
+    r"\bno\s+(quiero|queria|voy a|vamos a|hace falta)\s+(salir|terminar|cancelar)\b"
+)
+
+MSG_BRAIN_CAIDO = "No he podido consultar los datos. Repite el último dato."
+
+
+def quiere_salir(texto):
+    """True si el texto del usuario pide salir del agente (regla 10)."""
+    t = normalize(texto)
+    if NO_SALIR_RE.search(t):
+        return False
+    return bool(EXIT_RE.search(t) or CANCEL_RE.match(t))
 
 
 _MESES = {
@@ -573,7 +591,7 @@ class PedidoPiensoAgent:
         estado = _texto(model_parms.get("Estado")).upper()
         if estado not in self.VALID_STATES:
             estado = "PP_CAPTURE"
-        if EXIT_RE.search(normalize(self.userMessageText)):
+        if quiere_salir(self.userMessageText):
             estado = "PP_EXIT"
 
         self.chatGPTResponse = {
@@ -760,7 +778,11 @@ class PedidoPiensoAgent:
         """Sustituye granja y lote por sus códigos oficiales.
         Devuelve un mensaje de aclaración si no se puede resolver."""
         if pedido["Granja"]:
-            farms = self.brain_api["get_farms"](vigente_only=False).get("farms") or []
+            try:
+                farms = self.brain_api["get_farms"](vigente_only=False).get("farms") or []
+            except Exception as exc:
+                self.log("error consultando granjas: %s", exc)
+                return MSG_BRAIN_CAIDO
             res = match_granja(pedido["Granja"], farms)
             texto = pedido["Granja"]
             self._nombres_granja = {_texto(f.get("Granja")): _texto(f.get("Nombre")) for f in farms}
@@ -781,7 +803,11 @@ class PedidoPiensoAgent:
     def _resolver_lineas(self, pedido):
         """Sustituye pienso y silo por sus códigos oficiales."""
         if any(l["Pienso"] for l in pedido["Lineas"]):
-            piensos = self.brain_api["get_piensos"]().get("piensos") or []
+            try:
+                piensos = self.brain_api["get_piensos"]().get("piensos") or []
+            except Exception as exc:
+                self.log("error consultando piensos: %s", exc)
+                return MSG_BRAIN_CAIDO
             for linea in pedido["Lineas"]:
                 if not linea["Pienso"]:
                     continue
@@ -800,7 +826,11 @@ class PedidoPiensoAgent:
         if repartos:
             if not pedido["Granja"]:
                 return "Primero dime la granja."
-            silos = self.brain_api["get_farm_silos"](pedido["Granja"]).get("silos") or []
+            try:
+                silos = self.brain_api["get_farm_silos"](pedido["Granja"]).get("silos") or []
+            except Exception as exc:
+                self.log("error consultando silos: %s", exc)
+                return MSG_BRAIN_CAIDO
             for reparto in repartos:
                 texto = reparto["Silo"]
                 res = match_silo(texto, silos)
