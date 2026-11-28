@@ -94,6 +94,10 @@ Estados:
       sanitario?", "¿cómo va la salud de Can Rovira?").
     - `PP_INFO_CONSUMO`: cuánto comen los animales o previsión de consumo ("¿cuánto come
       cada cerdo en Los Almendros?", "¿cuándo acaba la etapa?").
+  - `PP_INFO_TIEMPO`: el tiempo o riesgo de calor, frío o heladas para las granjas
+    ("¿va a hacer calor en Los Almendros?", "¿hay riesgo de heladas esta semana?").
+  - `PP_INFO_PARTE`: resumen general de cómo está todo ("¿cómo está todo?", "dame el
+    parte", "¿alguna novedad?").
   En una consulta, si el usuario nombra una granja, pon SOLO lo que dice en
   `Pedido[0].Granja` y deja el resto vacío; el backend no tocará el pedido en curso.
   Si no nombra ninguna, devuelve el `Pedido` del estado previo sin cambios.
