@@ -1,24 +1,25 @@
 #include "watch_app.h"
 
 uint16_t uiColorBackground() {
-  return gfx->color565(8, 14, 28);
+  return gfx->color565(7, 12, 28);
 }
 
 uint16_t uiColorHeader() {
-  return gfx->color565(12, 22, 44);
+  return gfx->color565(10, 18, 38);
 }
 
 uint16_t uiColorPanel() {
-  return gfx->color565(22, 36, 64);
+  return gfx->color565(20, 31, 56);
 }
 
 uint16_t uiColorUserBubble() {
-  // Azul más claro que el fondo para que el texto blanco se lea en el reloj.
-  return gfx->color565(32, 86, 158);
+  // These are preblended with the dark chat background to simulate a softer,
+  // translucent surface on a display without alpha blending.
+  return gfx->color565(28, 66, 112);
 }
 
 uint16_t uiColorReplyBubble() {
-  return gfx->color565(16, 108, 98);
+  return gfx->color565(19, 89, 84);
 }
 
 uint16_t uiColorBubbleShadow() {
@@ -996,26 +997,12 @@ void scrollChatBy(int delta) {
   }
 }
 
-const char* chatStateLabel(uint16_t& color) {
-  if (appState == STATE_RECORDING) {
-    color = gfx->color565(255, 96, 96);
-    return "Grabando";
-  }
-  if (appState == STATE_UPLOADING) {
-    color = gfx->color565(255, 196, 72);
-    return "Enviando";
-  }
-  color = uiColorAccentBlue();
-  return "Listo";
-}
-
 void drawStatusBar() {
   String status = singleLineStatus(statusText);
   uint16_t barColor = statusColor;
   if (status.length() == 0) {
-    uint16_t stateColor = RGB565_CYAN;
-    status = String(chatStateLabel(stateColor)) + "  " + currentSpainTimeText();
-    barColor = stateColor;
+    status = currentSpainTimeText();
+    barColor = RGB565_CYAN;
   }
   const int barWidth = gfx->width() - 24;
   const int barHeight = 30;
@@ -1166,15 +1153,6 @@ void drawChatMessages() {
       cornerRadius,
       bubbleColor
     );
-    const int stripeTop = max(bubbleY + 8, viewportTop);
-    const int stripeBottom = min(bubbleBottom - 8, viewportBottom);
-    if (stripeBottom > stripeTop && bubbleWidth > 16) {
-      const int stripeX = fromUser ? bubbleX + bubbleWidth - 8 : bubbleX + 4;
-      const uint16_t stripeColor = fromUser
-        ? uiColorAccentBlue()
-        : gfx->color565(186, 242, 214);
-      gfx->fillRect(stripeX, stripeTop, 4, stripeBottom - stripeTop, stripeColor);
-    }
     useChatTextStyle(RGB565_WHITE, bubbleColor);
 
     for (int lineIndex = 0; lineIndex < lineCount; lineIndex++) {
