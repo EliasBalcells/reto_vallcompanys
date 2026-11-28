@@ -51,13 +51,39 @@ class MotorTest(unittest.TestCase):
                          proponer=lambda f: pedidos.append(f["nombre"]) or {"granja": f["granja"], "pienso": "X", "kilos": 5000, "silo": "1"})
         self.assertEqual([x["nombre"] for x in h], ["B", "C", "D", "A"])
         self.assertEqual(sorted(pedidos), ["B", "C"])  # la incidencia sanitaria no pide pienso
+        self.assertEqual(h[0]["acciones"], ["pide 5.000 kg de X al silo 1"])
+        self.assertEqual(h[2]["acciones"], ["revisa con el veterinario la incidencia abierta"])
 
-    def test_resumen_dice_lo_urgente_y_omite_lo_que_esta_al_dia(self):
-        texto, voz = rec.resumen(rec.analizar([ficha("Uno", dias=0.5), ficha("Dos", dias=20)]))
-        self.assertIn("Uno (crítico): stock para menos de 1 día", texto)
-        self.assertNotIn("Dos", texto)
-        self.assertEqual(voz, "1 crítica: Uno.")
-        self.assertEqual(rec.resumen(rec.analizar([ficha(dias=20)])), ("Todo al día: ninguna granja necesita pedido ni revisión.", "Todo al día."))
+    def test_avisos_agrupa_por_nivel_con_motivo(self):
+        h = rec.analizar([ficha("A", dias=1), ficha("B", dias=4), ficha("C", dias=4), ficha("D", etapa_completa=True),
+                          ficha("E", lote=False), ficha("F", dias=20)])
+        texto, voz = rec.avisos(h)
+        self.assertIn("1 crítica: A (stock para 1 día).", texto)
+        self.assertIn("2 a revisar: B (stock para unos 4 días); C (stock para unos 4 días).", texto)
+        self.assertIn("1 puede avanzar: D (etapa 2 completada: toca CC-41).", texto)
+        self.assertIn("Sin lote activo: E.", texto)
+        self.assertIn("1 al día.", texto)
+        self.assertEqual(voz, "1 crítica: A, stock para 1 día. 2 a revisar: B y C. 1 puede avanzar: D. Sin lote activo: E.")
+        self.assertEqual(rec.avisos(rec.analizar([ficha(dias=20)])), ("Sin avisos: todas las granjas están al día.", "Sin avisos."))
+
+    def test_aviso_de_una_granja_da_todos_los_motivos(self):
+        h = rec.analizar([ficha("A", dias=1, incidencias=2, bajas=True)])[0]
+        texto, voz = rec.aviso_granja(h)
+        self.assertTrue(texto.startswith("A (crítico): stock para 1 día; bajas por encima de lo normal"), texto)
+        self.assertIn("2 incidencias sanitarias abiertas", texto)
+        self.assertTrue(voz.startswith("A: crítico, stock para 1 día;"), voz)
+
+    def test_recomendaciones_dicen_que_hacer_en_orden_y_omiten_lo_que_esta_al_dia(self):
+        def proponer(f):
+            return {"granja": f["granja"], "pienso": "X", "kilos": 8000, "silo": "2"}
+        h = rec.analizar([ficha("A", dias=1), ficha("B", dias=4), ficha("C", dias=20), ficha("D", etapa_completa=True),
+                          ficha("E", bajas=True, dias=30)], proponer=proponer)
+        texto, voz = rec.recomendaciones(h, maximo=2)
+        self.assertTrue(texto.startswith("Te recomiendo: 1. A: pide 8.000 kg de X al silo 2."), texto)
+        self.assertNotIn("C", texto.replace("Te recomiendo", ""))
+        self.assertIn("Después:", texto)
+        self.assertEqual(voz, "Te recomiendo. A: pide 8.000 kg de X al silo 2. E: avisa al veterinario por las bajas.")
+        self.assertEqual(rec.recomendacion_granja(h[-1])[0], "C: nada que hacer, está al día.")
 
 
 class BaseLocalTest(unittest.TestCase):
@@ -107,35 +133,53 @@ class StockTest(BaseLocalTest):
 
 
 class AgenteTest(BaseLocalTest):
-    def test_recomendaciones_por_voz_con_pedido_sugerido_validado(self):
-        r = turno(self.brain, None, "¿qué me recomiendas hoy?", llm("PP_INFO_RECOMENDACIONES"))
-        self.assertIn("(crítico)", r["reply"])
-        self.assertIn("Sugiero pedir", r["reply"])
-        self.assertIn("Stock simulado.", r["reply"])
+    def test_avisos_en_general_dicen_nivel_y_motivo(self):
+        r = turno(self.brain, None, "¿qué avisos hay?", llm("PP_INFO_AVISOS"))
+        self.assertIn("1 crítica: Can Rovira (stock para unos 3 días).", r["reply"])
+        self.assertIn("Sin lote activo: La Pradera.", r["reply"])
+        self.assertNotIn("Sugiero", r["reply"])
+        self.assertIn("Can Rovira, stock para", r["voice_reply"])
         self.assertFalse(r["delete_conversation"])
 
+    def test_aviso_de_una_granja_da_el_detalle(self):
+        r = turno(self.brain, None, "¿qué aviso hay en can rovira?", llm("PP_INFO_AVISOS", pedido("can rovira")))
+        self.assertTrue(r["reply"].startswith("Can Rovira (crítico): stock para unos 3 días."), r["reply"])
+        self.assertEqual(r["voice_reply"], "Can Rovira: crítico, stock para unos 3 días.")
+
+    def test_recomendaciones_dicen_que_pedir_con_pedido_validado(self):
+        r = turno(self.brain, None, "¿qué me recomiendas hoy?", llm("PP_INFO_RECOMENDACIONES"))
+        self.assertTrue(r["reply"].startswith("Te recomiendo: 1. Can Rovira: pide "), r["reply"])
+        self.assertIn("kg de CM-40 al silo 3", r["reply"])
+        r = turno(self.brain, None, "¿qué hago en los almendros?", llm("PP_INFO_RECOMENDACIONES", pedido("los almendros")))
+        self.assertTrue(r["reply"].startswith("Los Almendros: pide "), r["reply"])
+
     def test_si_el_llm_lo_toma_por_saludo_lo_recoge_la_red_de_seguridad(self):
-        for frase in ("¿hay algún aviso?", "¿qué debería pedir hoy?", "dame las recomendaciones"):
+        for frase, empieza in (("¿hay algún aviso?", "1 crítica"), ("¿qué alertas hay?", "1 crítica"),
+                               ("¿qué debería pedir hoy?", "Te recomiendo"), ("dame las recomendaciones", "Te recomiendo")):
             r = turno(self.brain, None, frase, llm("PP_WAITING_REQUEST"))
             self.assertEqual(r["agent_state"]["ModelParms"]["Estado"], "PP_WAITING_REQUEST", frase)
-            self.assertIn("(", r["reply"], frase)  # una granja con su nivel, no un saludo
+            self.assertTrue(r["reply"].startswith(empieza), (frase, r["reply"]))
 
-    def test_una_granja_concreta_da_su_detalle(self):
-        r = turno(self.brain, None, "¿hay que pedir en los almendros?", llm("PP_INFO_RECOMENDACIONES", pedido("los almendros")))
-        self.assertTrue(r["reply"].startswith("Los Almendros ("), r["reply"])
+    def test_las_incidencias_y_las_bajas_entran_en_los_avisos(self):
+        sanidad.registrar_incidencia("0006", "01", "tos y fiebre", 6)  # Mas del Sol
+        r = turno(self.brain, None, "¿qué aviso hay en mas del sol?", llm("PP_INFO_AVISOS", pedido("mas del sol")))
+        self.assertIn("1 incidencia sanitaria abierta", r["reply"])
+        sanidad.registrar_bajas("0011", "03", 40)  # Masia La Font: 6,4 % del lote
+        r = turno(self.brain, None, "¿qué avisos hay?", llm("PP_INFO_AVISOS"))
+        self.assertIn("Masia La Font (bajas por encima de lo normal", r["reply"])
 
     def test_no_toca_el_pedido_en_curso(self):
         lineas = [{"Pienso": "CC-31", "LineasPienso": [{"Kilos": "8000", "Silo": "1"}]}]
         en_curso = {"ModelName": "PedidoPienso", "ModelParms": {
             "Pedido": [pedido("0001", lineas, lote="03")], "Estado": "PP_CAPTURE", "Validado": "No"}}
-        r = turno(self.brain, en_curso, "¿qué me recomiendas?", llm("PP_INFO_RECOMENDACIONES"))
+        r = turno(self.brain, en_curso, "¿qué avisos hay?", llm("PP_INFO_AVISOS"))
         self.assertEqual(r["agent_state"]["ModelParms"]["Pedido"][0]["Lineas"], lineas)
         self.assertEqual(r["agent_state"]["ModelParms"]["Estado"], "PP_CAPTURE")
 
     def test_sin_red_el_tiempo_no_tumba_las_recomendaciones(self):
         with mock.patch.object(tiempo, "precargar", side_effect=OSError("sin red")):
-            r = turno(self.brain, None, "¿qué me recomiendas?", llm("PP_INFO_RECOMENDACIONES"))
-        self.assertIn("(crítico)", r["reply"])
+            r = turno(self.brain, None, "¿qué avisos hay?", llm("PP_INFO_AVISOS"))
+        self.assertIn("1 crítica", r["reply"])
 
     def test_crear_un_pedido_apunta_la_entrega_en_el_stock_despues_de_brain(self):
         brain = FakeBrain()
@@ -172,6 +216,7 @@ class ApiTest(BaseLocalTest):
         datos = r.get_json()
         self.assertEqual(datos["hallazgos"][0]["nivel"], "critico")
         self.assertIn("Stock simulado.", datos["texto"])
+        self.assertIn("1 crítica", datos["avisos"])
 
 
 if __name__ == "__main__":

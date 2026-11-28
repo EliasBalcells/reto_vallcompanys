@@ -84,16 +84,20 @@ def pide_parte(texto):
     return bool(PARTE_RE.search(normalize(texto)))
 
 
-# Peticiones claras de recomendaciones o avisos. Misma red de seguridad que el parte.
+# Peticiones claras de avisos o de recomendaciones. Misma red de seguridad que el parte.
 RECOMENDACIONES_RE = re.compile(
     r"\b(que me recomiendas|que recomiendas|recomendacion(es)?|recomiendame|que deberia pedir|que debo pedir|"
-    r"que tengo que pedir|que hay que pedir|que toca pedir|que pido hoy|que hago hoy|que toca hoy|"
-    r"hay (algun )?avisos?|algun aviso|dame los avisos|avisos( de hoy)?|prioridades|que es urgente)\b"
+    r"que tengo que pedir|que hay que pedir|que toca pedir|que pido hoy|que hago hoy|que toca hoy|prioridades)\b"
 )
+AVISOS_RE = re.compile(r"\b(avisos?|alertas?|alguna alerta|que es urgente)\b")
 
 
 def pide_recomendaciones(texto):
     return bool(RECOMENDACIONES_RE.search(normalize(texto)))
+
+
+def pide_avisos(texto):
+    return bool(AVISOS_RE.search(normalize(texto)))
 
 
 def quiere_salir(texto):
@@ -581,6 +585,7 @@ class PedidoPiensoAgent:
         "PP_INFO_CONSUMO",
         "PP_INFO_TIEMPO",
         "PP_INFO_PARTE",
+        "PP_INFO_AVISOS",
         "PP_INFO_RECOMENDACIONES",
     }
     ESTADOS_SANIDAD = {
@@ -605,6 +610,7 @@ class PedidoPiensoAgent:
         "PP_INFO_CONSUMO",
         "PP_INFO_TIEMPO",
         "PP_INFO_PARTE",
+        "PP_INFO_AVISOS",
         "PP_INFO_RECOMENDACIONES",
         "PP_EXIT",
     }
@@ -738,6 +744,8 @@ class PedidoPiensoAgent:
             estado = "PP_INFO_PARTE"
         elif estado == "PP_WAITING_REQUEST" and pide_recomendaciones(self.userMessageText):
             estado = "PP_INFO_RECOMENDACIONES"
+        elif estado == "PP_WAITING_REQUEST" and pide_avisos(self.userMessageText):
+            estado = "PP_INFO_AVISOS"
 
         self.chatGPTResponse = {
             "ModelName": self.AGENT_NAME,
@@ -2936,8 +2944,8 @@ class PedidoPiensoAgent:
                 texto, voz = self._info_tiempo()
             elif estado == "PP_INFO_PARTE":
                 texto, voz = self._parte_del_dia()
-            elif estado == "PP_INFO_RECOMENDACIONES":
-                texto, voz = self._recomendaciones()
+            elif estado in ("PP_INFO_AVISOS", "PP_INFO_RECOMENDACIONES"):
+                texto, voz = self._avisos_y_recomendaciones(estado)
             elif estado in self.ESTADOS_SANIDAD:
                 texto, voz = self._libro_sanitario(estado)
             elif filtrado:
@@ -3592,24 +3600,25 @@ class PedidoPiensoAgent:
     # ------------------------------------------------------------------
     # Recomendaciones y avisos (funcionalidad adicional). Solo sugieren: nunca crean nada.
     # ------------------------------------------------------------------
-    def _recomendaciones(self):
-        """«¿Qué me recomiendas?»: qué granja necesita qué, de más a menos urgente."""
+    def _avisos_y_recomendaciones(self, estado):
+        """«¿Qué avisos hay?» (qué pasa) y «¿qué me recomiendas?» (qué hacer), general o de una granja."""
+        avisos = estado == "PP_INFO_AVISOS"
         try:
             hallazgos = recomendaciones.analizar(
-                recomendaciones.reunir(self.brain_api, log=self.log), proponer=self._proponer_pedido
+                recomendaciones.reunir(self.brain_api, log=self.log), proponer=None if avisos else self._proponer_pedido
             )
         except Exception as exc:
             self.log("recomendaciones no disponibles: %s", exc)
-            return "No he podido preparar las recomendaciones ahora.", "No he podido preparar las recomendaciones."
+            return "No he podido preparar los avisos ahora.", "No he podido preparar los avisos."
         if getattr(self, "_granja_consulta", ""):  # solo la granja que nombra, no la del pedido en curso
             granja, aviso = self._granja_para_consulta(obligatoria=False)
             if aviso:
                 return aviso, aviso
             elegido = next((h for h in hallazgos if h["granja"] == granja), None)
-            if elegido:
-                return recomendaciones.detalle(elegido)
-            return f"{self._nombre_granja(granja)} no está entre las granjas vigentes.", "No está entre las vigentes."
-        return recomendaciones.resumen(hallazgos)
+            if not elegido:
+                return f"{self._nombre_granja(granja)} no está entre las granjas vigentes.", "No está entre las vigentes."
+            return recomendaciones.aviso_granja(elegido) if avisos else recomendaciones.recomendacion_granja(elegido)
+        return recomendaciones.avisos(hallazgos) if avisos else recomendaciones.recomendaciones(hallazgos)
 
     def _proponer_pedido(self, ficha):
         """Pedido sugerido para una granja con poco stock, ya validado; None si no hay uno razonable."""

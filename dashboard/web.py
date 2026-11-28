@@ -131,8 +131,8 @@ def crear_blueprint(brain_api_factory, logger=None):
             if logger:
                 logger.exception("dashboard: recomendaciones")
             return jsonify({"hallazgos": [], "error": str(exc)}), 502
-        texto, voz = recomendaciones.resumen(hallazgos)
-        return jsonify({"hallazgos": hallazgos, "texto": texto, "voz": voz})
+        texto, voz = recomendaciones.recomendaciones(hallazgos)
+        return jsonify({"hallazgos": hallazgos, "avisos": recomendaciones.avisos(hallazgos)[0], "texto": texto, "voz": voz})
 
     @bp.route("/api/granjas", methods=["GET"])
     def api_granjas():

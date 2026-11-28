@@ -99,9 +99,11 @@ Estados:
   - `PP_INFO_PARTE`: informe o resumen general de las granjas ("hazme un informe",
     "hazme un informe de las granjas", "dame el informe del día", "¿cómo está todo?",
     "dame el parte", "¿alguna novedad?").
-  - `PP_INFO_RECOMENDACIONES`: pide recomendaciones o avisos, o qué debería pedir
-    ("¿qué me recomiendas?", "¿hay algún aviso?", "¿qué debería pedir hoy?", "¿cómo está
-    Los Almendros, hay que pedir?"). Solo sugiere: no pidas confirmación ni rellenes kilos.
+  - `PP_INFO_AVISOS`: qué pasa en las granjas: avisos o alertas de stock, sanidad o etapa
+    ("¿qué avisos hay?", "¿hay algún aviso?", "¿qué aviso hay en Can Rovira?").
+  - `PP_INFO_RECOMENDACIONES`: qué hacer o qué pedir ("¿qué me recomiendas?", "¿qué
+    debería pedir hoy?", "¿qué hago en Los Almendros?"). Solo sugiere: no pidas confirmación
+    ni rellenes kilos.
   En una consulta, si el usuario nombra una granja, pon SOLO lo que dice en
   `Pedido[0].Granja` y deja el resto vacío; el backend no tocará el pedido en curso.
   Si no nombra ninguna, devuelve el `Pedido` del estado previo sin cambios.
