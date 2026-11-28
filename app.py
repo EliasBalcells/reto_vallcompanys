@@ -13,7 +13,7 @@ from urllib.parse import urljoin
 import requests
 from flask import Flask, jsonify, request
 
-from PedidoPienso.PedidoPiensoAgent import PedidoPiensoAgent
+from PedidoPienso.PedidoPiensoAgent import PedidoPiensoAgent, pide_parte
 from PedidoPienso.PedidoPiensoPrompt import PedidoPiensoPrompt
 from Recordatorios.ReminderAgent import ReminderAgent
 from Recordatorios.ReminderPrompt import ReminderPrompt
@@ -242,6 +242,25 @@ def handle_generic_agent(selected_agent):
     }
 
 
+def _recordatorio_libre(payload):
+    """True si la conversación de Recordatorios no tiene un recordatorio a medias."""
+    previo = payload.get("previous_state")
+    if not isinstance(previo, dict) or previo.get("ModelName") != "Recordatorios":
+        return True
+    estado = str((previo.get("ModelParms") or {}).get("Estado") or "")
+    return estado in ("", "REM_WAITING_REQUEST", "REM_EXIT")
+
+
+def handle_informe_desde_recordatorios(payload):
+    """Brain puede mandar «hazme un informe de las granjas» a Recordatorios.
+    Respondemos con el mismo informe de PedidoPienso (sin llamar al LLM) y cerramos
+    la conversación, para que la frase siguiente vuelva a elegir agente."""
+    agent = PedidoPiensoAgent(payload={"user_text": ""}, brain_api=build_pedido_pienso_brain_api(), logger=logger)
+    texto, voz = agent._parte_del_dia()
+    estado = payload.get("previous_state") if isinstance(payload.get("previous_state"), dict) else {}
+    return {"reply": texto, "voice_reply": voz, "delete_conversation": True, "agent_state": estado}
+
+
 def handle_agent_request(payload):
     user_text = (payload.get("user_text") or "").strip()
     selected_agent = (payload.get("selected_agent") or "").strip()
@@ -253,6 +272,8 @@ def handle_agent_request(payload):
     if selected_agent == "PedidoPienso":
         return handle_pedido_pienso(payload)
     if selected_agent == "Recordatorios":
+        if pide_parte(user_text) and _recordatorio_libre(payload):
+            return handle_informe_desde_recordatorios(payload)
         return handle_recordatorios(payload)
 
     return handle_generic_agent(selected_agent)
