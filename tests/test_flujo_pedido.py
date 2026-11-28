@@ -175,7 +175,7 @@ class FlujoTest(unittest.TestCase):
         r = turno(self.brain, None, "x", llm("PP_CONFIRM", pedido("0009", lineas)))
         self.assertEqual(r["agent_state"]["ModelParms"]["Estado"], "PP_CAPTURE")
         self.assertIn("no está disponible en la granja-etapa actual", r["reply"])
-        self.assertIn("Puedes pedir CC-31 (hasta 30000 kg).", r["reply"])
+        self.assertIn("Puedes pedir CC-31 (hasta 27000 kg).", r["reply"])
         # No se cambia el pienso por el usuario.
         self.assertEqual(r["agent_state"]["ModelParms"]["Pedido"][0]["Lineas"][0]["Pienso"], "CL-02")
         self.assertEqual(self.brain.creados, [])
