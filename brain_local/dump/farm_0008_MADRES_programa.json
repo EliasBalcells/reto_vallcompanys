@@ -1,0 +1,40 @@
+{
+  "device_id": "raton13",
+  "granja": "0008",
+  "program": {
+    "farm": {
+      "Granja": "0008",
+      "Localidad": "BARCELONA",
+      "Nombre": "Can Ferrer",
+      "TipoGranja": "MADRES",
+      "Vigente": true
+    },
+    "program_type": "MADRES",
+    "rows": [
+      {
+        "Descripcion": "Reposicion madres",
+        "Granja": "0008",
+        "Pienso": "CM-20",
+        "Silo": "1"
+      },
+      {
+        "Descripcion": "Gestacion madres",
+        "Granja": "0008",
+        "Pienso": "CM-30",
+        "Silo": "2"
+      },
+      {
+        "Descripcion": "Gestacion madres",
+        "Granja": "0008",
+        "Pienso": "CM-30",
+        "Silo": "3"
+      },
+      {
+        "Descripcion": "Lactacion madres",
+        "Granja": "0008",
+        "Pienso": "CM-40",
+        "Silo": "4"
+      }
+    ]
+  }
+}

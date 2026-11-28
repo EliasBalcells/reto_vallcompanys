@@ -1,0 +1,56 @@
+{
+  "device_id": "raton13",
+  "granja": "0004",
+  "program": {
+    "farm": {
+      "Granja": "0004",
+      "Localidad": "VALENCIA",
+      "Nombre": "La Pradera",
+      "TipoGranja": "ENGORDE",
+      "Vigente": true
+    },
+    "program_type": "ENGORDE",
+    "rows": [
+      {
+        "Descripcion": "Crecimiento medicado",
+        "Desvio": 25.0,
+        "DesvioInf": 25.0,
+        "Etapa": "1",
+        "Granja": "0004",
+        "Pienso": "CL-02",
+        "Prevista": 5800.0,
+        "Real": 5750.0
+      },
+      {
+        "Descripcion": "Prestarter engorde",
+        "Desvio": 25.0,
+        "DesvioInf": 25.0,
+        "Etapa": "2",
+        "Granja": "0004",
+        "Pienso": "CC-21",
+        "Prevista": 13000.0,
+        "Real": 13100.0
+      },
+      {
+        "Descripcion": "Crecimiento engorde",
+        "Desvio": 40.0,
+        "DesvioInf": 25.0,
+        "Etapa": "3",
+        "Granja": "0004",
+        "Pienso": "CC-31",
+        "Prevista": 24000.0,
+        "Real": 23800.0
+      },
+      {
+        "Descripcion": "Acabado engorde",
+        "Desvio": 50.0,
+        "DesvioInf": 25.0,
+        "Etapa": "4",
+        "Granja": "0004",
+        "Pienso": "CC-41",
+        "Prevista": 34000.0,
+        "Real": 17600.0
+      }
+    ]
+  }
+}

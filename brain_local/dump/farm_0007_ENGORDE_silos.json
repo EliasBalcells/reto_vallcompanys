@@ -1,0 +1,17 @@
+{
+  "count": 2,
+  "device_id": "raton13",
+  "granja": "0007",
+  "silos": [
+    {
+      "Capacidad": 12000,
+      "Granja": "0007",
+      "Silo": "1"
+    },
+    {
+      "Capacidad": 15000,
+      "Granja": "0007",
+      "Silo": "2"
+    }
+  ]
+}

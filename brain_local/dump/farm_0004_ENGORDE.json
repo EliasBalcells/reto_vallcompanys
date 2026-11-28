@@ -1,0 +1,10 @@
+{
+  "device_id": "raton13",
+  "farm": {
+    "Granja": "0004",
+    "Localidad": "VALENCIA",
+    "Nombre": "La Pradera",
+    "TipoGranja": "ENGORDE",
+    "Vigente": true
+  }
+}

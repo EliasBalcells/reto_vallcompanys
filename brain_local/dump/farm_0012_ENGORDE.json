@@ -1,0 +1,10 @@
+{
+  "device_id": "raton13",
+  "farm": {
+    "Granja": "0012",
+    "Localidad": "TERUEL",
+    "Nombre": "Valle Verde",
+    "TipoGranja": "ENGORDE",
+    "Vigente": false
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "device_id": "raton13",
+  "granja": "0010",
+  "program": {
+    "farm": {
+      "Granja": "0010",
+      "Localidad": "NAVARRA",
+      "Nombre": "El Pinar",
+      "TipoGranja": "ENGORDE",
+      "Vigente": false
+    },
+    "program_type": "ENGORDE",
+    "rows": [
+      {
+        "Descripcion": "Crecimiento medicado",
+        "Desvio": 25.0,
+        "DesvioInf": 25.0,
+        "Etapa": "1",
+        "Granja": "0010",
+        "Pienso": "CL-02",
+        "Prevista": 5100.0,
+        "Real": 5050.0
+      },
+      {
+        "Descripcion": "Prestarter engorde",
+        "Desvio": 25.0,
+        "DesvioInf": 25.0,
+        "Etapa": "2",
+        "Granja": "0010",
+        "Pienso": "CC-21",
+        "Prevista": 11800.0,
+        "Real": 11900.0
+      },
+      {
+        "Descripcion": "Crecimiento engorde",
+        "Desvio": 40.0,
+        "DesvioInf": 25.0,
+        "Etapa": "3",
+        "Granja": "0010",
+        "Pienso": "CC-31",
+        "Prevista": 22000.0,
+        "Real": 8400.0
+      },
+      {
+        "Descripcion": "Acabado engorde",
+        "Desvio": 50.0,
+        "DesvioInf": 25.0,
+        "Etapa": "4",
+        "Granja": "0010",
+        "Pienso": "CC-41",
+        "Prevista": 33000.0,
+        "Real": 0.0
+      }
+    ]
+  }
+}

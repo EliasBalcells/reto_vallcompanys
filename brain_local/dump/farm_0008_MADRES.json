@@ -1,0 +1,10 @@
+{
+  "device_id": "raton13",
+  "farm": {
+    "Granja": "0008",
+    "Localidad": "BARCELONA",
+    "Nombre": "Can Ferrer",
+    "TipoGranja": "MADRES",
+    "Vigente": true
+  }
+}
