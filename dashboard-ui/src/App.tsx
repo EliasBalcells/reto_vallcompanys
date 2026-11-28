@@ -59,9 +59,9 @@ export default function App() {
       setError(failures.length ? failures.join("; ") : null);
       // Libro sanitario, tiempo, consumo, informe y recomendaciones: secundarios.
       // Llegan después y, si alguno falla, el resto del panel sigue igual.
-      const [sanidad, tiempo, consumo, parte, recomendaciones] = await Promise.allSettled([
+      const [sanidad, tiempo, consumo, parte, recomendaciones, silos] = await Promise.allSettled([
         load("sanidad", controller.signal), load("tiempo", controller.signal), load("consumo", controller.signal),
-        load("parte", controller.signal), load("recomendaciones", controller.signal),
+        load("parte", controller.signal), load("recomendaciones", controller.signal), load("silos", controller.signal),
       ]);
       setData(previous => ({
         ...previous,
@@ -70,6 +70,7 @@ export default function App() {
         consumo: consumo.status === "fulfilled" ? consumo.value.granjas ?? [] : previous.consumo,
         informe: parte.status === "fulfilled" ? parte.value.texto ?? null : previous.informe,
         recomendaciones: recomendaciones.status === "fulfilled" ? recomendaciones.value.hallazgos ?? [] : previous.recomendaciones,
+        silos: silos.status === "fulfilled" ? silos.value.granjas ?? [] : previous.silos,
       }));
     } finally {
       signal?.removeEventListener("abort", abort);

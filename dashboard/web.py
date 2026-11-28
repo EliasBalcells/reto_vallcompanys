@@ -134,6 +134,19 @@ def crear_blueprint(brain_api_factory, logger=None):
         texto, voz = recomendaciones.recomendaciones(hallazgos)
         return jsonify({"hallazgos": hallazgos, "avisos": recomendaciones.avisos(hallazgos)[0], "texto": texto, "voz": voz})
 
+    @bp.route("/api/silos", methods=["GET"])
+    def api_silos():
+        """Planificación por silo: nivel (simulado), cuándo se vacía, espacio libre y qué pedir."""
+        from PedidoPienso import planificacion_silos
+
+        try:
+            return jsonify({"granjas": planificacion_silos.plan_todas(brain_api_factory()),
+                            "aviso": planificacion_silos.AVISO})
+        except Exception as exc:
+            if logger:
+                logger.exception("dashboard: planificación de silos")
+            return jsonify({"granjas": [], "error": str(exc)}), 502
+
     @bp.route("/api/granjas", methods=["GET"])
     def api_granjas():
         try:

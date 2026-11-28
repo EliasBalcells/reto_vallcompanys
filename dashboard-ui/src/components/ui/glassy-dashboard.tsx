@@ -60,6 +60,18 @@ export type Hallazgo = {
   granja: string; nombre: string; tipo: string; nivel: "critico" | "revisar" | "puede_avanzar" | "bloqueada" | "al_dia" | string;
   motivos: string[]; acciones: string[]; notas: string[];
 };
+export type PlanSilo = {
+  silo: string; capacidad: number; kg: number; pct: number; pienso: string | null; consumo_dia: number;
+  dias_hasta_vacio: number | null; fecha_vacio: string | null; libre: number; libre_en: Record<string, number>;
+  entregas: { fecha: string; kilos: number; programado: number; pienso: string | null }[];
+  proyeccion: { fecha: string; kg: number }[];
+  sugerencia: { kilos: number; pienso: string | null; antes_de: string } | null;
+  estado: "ok" | "revisar" | "critico";
+};
+export type PlanGranja = {
+  granja: string; nombre: string; localidad?: string; tipo?: string; consumo_dia?: number; total?: number;
+  capacidad?: number; dias?: number | null; silos: PlanSilo[]; error?: string;
+};
 export type Programado = { id: number; ejecutar: string; granja: string; kilos: number; estado: string; resultado: string };
 
 export interface DashboardData {
@@ -73,6 +85,7 @@ export interface DashboardData {
   consumo?: ConsumoGranja[];
   recomendaciones?: Hallazgo[];
   programados?: Programado[];
+  silos?: PlanGranja[];
 }
 
 export interface GlassyDashboardProps {
@@ -463,6 +476,22 @@ const dashboardStyles = `
 .gd-tiempo svg { width: 12px; height: 12px; }
 .gd-tiempo [data-alerta="helada"], .gd-tiempo [data-alerta="calor"] { color: var(--gd-coral); font-weight: 800; }
 .gd-tiempo [data-alerta="frio"] { color: var(--gd-ochre); font-weight: 800; }
+.gd-proyeccion { display: block; inline-size: 150px; block-size: 34px; overflow: visible; }
+.gd-proyeccion-linea { fill: none; stroke: var(--gd-teal); stroke-width: 1.8; vector-effect: non-scaling-stroke; }
+.gd-proyeccion-area { fill: var(--gd-teal); opacity: .12; }
+.gd-proyeccion-linea[data-estado="critico"] { stroke: var(--gd-coral); }
+.gd-proyeccion-area[data-estado="critico"] { fill: var(--gd-coral); }
+.gd-proyeccion-linea[data-estado="revisar"] { stroke: var(--gd-ochre); }
+.gd-proyeccion-area[data-estado="revisar"] { fill: var(--gd-ochre); }
+.gd-proyeccion-umbral { stroke: var(--gd-grid); stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.gd-fill[data-estado="critico"] { background: var(--gd-coral); }
+.gd-fill[data-estado="revisar"] { background: var(--gd-ochre); }
+.gd-plan { display: block; font-size: 11px; white-space: normal; max-inline-size: 26ch; }
+.gd-plan[data-sugerencia="si"] { font-weight: 800; color: var(--gd-coral); }
+.gd-check { gap: 7px; font-size: 11px; cursor: pointer; }
+.gd-check input { accent-color: var(--gd-teal); }
+.gd-nota { margin-block-start: 10px; font-size: 10.5px; color: var(--gd-muted); }
+tr[data-primera] td { border-top-width: 2px; }
 .gd-empty { padding: 12px 3px; color: var(--gd-muted); font-size: 12px; }
 
 .gd-app [data-tone="ink"] { --gd-series: var(--gd-graph-ink); }
@@ -1169,7 +1198,7 @@ function MixChart({ items, totalLabel }: { items: MixItem[]; totalLabel: string 
   </div>;
 }
 
-type View = "command" | "trends" | "farms" | "operations";
+type View = "command" | "trends" | "farms" | "silos" | "operations";
 
 type MetricProps = {
   title: string;
@@ -1300,6 +1329,8 @@ function alertasDe(data: DashboardData): Alerta[] {
   });
   (data.recomendaciones ?? []).filter(h => h.nivel === "critico").forEach(h =>
     alertas.push({ id: `r-${h.granja}`, tone: "coral", texto: `${h.nombre}: ${h.motivos[0] ?? "crítico"}` }));
+  (data.silos ?? []).forEach(g => g.silos.filter(x => x.estado === "critico").forEach(x =>
+    alertas.push({ id: `s-${g.granja}-${x.silo}`, tone: "coral", texto: `${g.nombre}: silo ${x.silo} vacío en ${Math.max(0, Math.round(x.dias_hasta_vacio ?? 0))} días` })));
   (data.programados ?? []).filter(p => p.estado === "fallido").forEach(p =>
     alertas.push({ id: `p-${p.id}`, tone: "coral", texto: `Programado n.º ${p.id} no creado` }));
   return alertas;
@@ -1357,6 +1388,95 @@ function EstadoGranjas({ data }: { data: DashboardData }) {
     </div>
     {granjas.length === 0 && <p className="gd-empty" role="status">No hay datos de granjas todavía.</p>}
   </Panel>;
+}
+
+
+/* ---------- Silos: nivel, previsión y espacio libre ---------- */
+
+const fechaCorta = (iso: string) => { const d = parseDate(iso.length === 10 ? `${iso}T12:00:00` : iso.replace(" ", "T")); return d ? dayFmt.format(d) : iso; };
+const estadoSilo: Record<string, { label: string; tone: "teal" | "coral" | "ink" }> = {
+  ok: { label: "Bien", tone: "teal" }, revisar: { label: "Revisar", tone: "ink" }, critico: { label: "Crítico", tone: "coral" },
+};
+
+/** «hoy (28 nov)», «mañana (29 nov)» o «en 6 días (4 dic)», según la fecha de vaciado. */
+function cuandoSeVacia(x: PlanSilo, now: Date) {
+  if (!x.fecha_vacio) return x.dias_hasta_vacio == null ? "" : `en ${Math.round(x.dias_hasta_vacio)} días`;
+  const fecha = parseDate(`${x.fecha_vacio}T12:00:00`);
+  if (!fecha) return x.fecha_vacio;
+  const dias = Math.round((startOfDay(fecha).getTime() - startOfDay(now).getTime()) / 86_400_000);
+  const cuando = dias <= 0 ? "hoy" : dias === 1 ? "mañana" : `en ${dias} días`;
+  return `${cuando} (${dayFmt.format(fecha)})`;
+}
+
+function Proyeccion({ s }: { s: PlanSilo }) {
+  const w = 150, h = 34, pts = s.proyeccion;
+  if (pts.length < 2) return null;
+  const x = (i: number) => (i / (pts.length - 1)) * w;
+  const y = (kg: number) => h - (kg / Math.max(1, s.capacidad)) * (h - 2) - 1;
+  const linea = pts.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(p.kg).toFixed(1)}`).join(" ");
+  return <svg className="gd-proyeccion" viewBox={`0 0 ${w} ${h}`} role="img"
+    aria-label={`Proyección de ${pts.length - 1} días del silo ${s.silo}: de ${kg(pts[0].kg)} a ${kg(pts[pts.length - 1].kg)}`}>
+    <line x1="0" x2={w} y1={y(s.capacidad * 0.2)} y2={y(s.capacidad * 0.2)} className="gd-proyeccion-umbral" />
+    <path d={`${linea} L${w} ${h} L0 ${h} Z`} className="gd-proyeccion-area" data-estado={s.estado} />
+    <path d={linea} className="gd-proyeccion-linea" data-estado={s.estado} />
+  </svg>;
+}
+
+function SilosView({ data, now }: { data: DashboardData; now: Date }) {
+  const [granja, setGranja] = useState("Todas las granjas");
+  const [soloAlertas, setSoloAlertas] = useState(false);
+  const planes = data.silos ?? [];
+  const todos = planes.flatMap(g => g.silos);
+  const kgTotal = todos.reduce((t, x) => t + x.kg, 0);
+  const capTotal = todos.reduce((t, x) => t + x.capacidad, 0);
+  const pronto = todos.filter(x => x.estado !== "ok").length;
+  const libre7 = todos.reduce((t, x) => t + (x.libre_en["7"] ?? x.libre), 0);
+  const visibles = planes
+    .filter(g => granja === "Todas las granjas" || g.nombre === granja)
+    .map(g => ({ ...g, silos: soloAlertas ? g.silos.filter(x => x.estado !== "ok") : g.silos }))
+    .filter(g => g.silos.length > 0);
+  return <div className="gd-analytics">
+    <div className="gd-metric-grid">
+      <Metric title="Pienso en silos" icon={<Warehouse />} value={kgTotal} format="tons" tone="teal" detail={`de ${kg(capTotal)} de capacidad`} />
+      <Metric title="Llenado medio" icon={<ShieldCheck />} value={capTotal ? kgTotal / capTotal * 100 : 0} format="percent" detail={`${todos.length} silos`} />
+      <Metric title="Se vacían pronto" icon={<TriangleAlert />} value={pronto} detail="en 5 días o menos, sin entrega" />
+      <Metric title="Espacio libre en 7 días" icon={<CalendarClock />} value={libre7} format="tons" detail="previsto, contando entregas" />
+    </div>
+    <Panel title="Planificación por silo" subtitle="Nivel actual, cuándo se vacía a este ritmo, espacio libre previsto y qué pedir. Estimación con stock simulado: Brain no da el nivel real."
+      className="gd-activity" action={<div className="gd-table-tools">
+        <label className="gd-filter"><Filter aria-hidden="true" /><select aria-label="Filtrar por granja" value={granja} onChange={e => setGranja(e.target.value)}>
+          {["Todas las granjas", ...planes.map(g => g.nombre)].map(n => <option key={n}>{n}</option>)}
+        </select></label>
+        <label className="gd-filter gd-check"><input type="checkbox" checked={soloAlertas} onChange={e => setSoloAlertas(e.target.checked)} /> Solo los que piden atención</label>
+      </div>}>
+      <div className="gd-table-scroll">
+        <table><thead><tr><th scope="col">Silo</th><th scope="col">Nivel</th><th scope="col">Se vacía</th><th scope="col">Espacio libre</th><th scope="col">Próximos 14 días</th><th scope="col">Plan</th></tr></thead>
+          <tbody>{visibles.flatMap(g => g.silos.map((x, i) => <tr key={`${g.granja}-${x.silo}`} data-primera={i === 0 ? "si" : undefined}>
+            <td>{i === 0 && <><strong>{g.nombre}</strong><br /></>}Silo {x.silo}{x.pienso && <small> · {x.pienso}</small>}</td>
+            <td><span className="gd-etapa">
+              <span>{kg(x.kg)} <small>/ {kg(x.capacidad)}</small></span>
+              <span className="gd-capacity-track" role="meter" aria-label={`Nivel del silo ${x.silo} de ${g.nombre}`} aria-valuenow={Math.round(x.pct)} aria-valuemin={0} aria-valuemax={100}>
+                <span className="gd-fill" data-estado={x.estado} style={{ width: `${Math.min(100, x.pct)}%` }} /></span>
+              <small>{Math.round(x.pct)} % · {kg(x.consumo_dia)}/día</small>
+            </span></td>
+            <td>{x.dias_hasta_vacio == null ? "—" : <>
+              <Badge label={estadoSilo[x.estado].label} tone={estadoSilo[x.estado].tone} />
+              <br /><small>{cuandoSeVacia(x, now)}</small>
+            </>}</td>
+            <td>{kg(x.libre)} ahora<br /><small>{kg(x.libre_en["3"] ?? 0)} en 3 días · {kg(x.libre_en["7"] ?? 0)} en 7</small></td>
+            <td><Proyeccion s={x} /></td>
+            <td>{x.entregas.length > 0
+              ? x.entregas.map(e => <span key={`${e.programado}-${e.fecha}`} className="gd-plan">Entrega programada n.º {e.programado}: {kg(e.kilos)} el {fechaCorta(e.fecha)}</span>)
+              : x.sugerencia
+                ? <span className="gd-plan" data-sugerencia="si">Pedir {kg(x.sugerencia.kilos)}{x.sugerencia.pienso ? ` de ${x.sugerencia.pienso}` : ""} antes del {fechaCorta(x.sugerencia.antes_de)}</span>
+                : <small>Sin necesidad de pedir</small>}</td>
+          </tr>))}</tbody>
+        </table>
+      </div>
+      {visibles.length === 0 && <p className="gd-empty" role="status">{planes.length === 0 ? "Cargando la planificación de silos…" : "Ningún silo pide atención."}</p>}
+      <p className="gd-nota">Actualizado {timeFmt.format(now)}. El nivel de los silos es simulado: baja cada día según los animales y sube con cada pedido creado.</p>
+    </Panel>
+  </div>;
 }
 
 function CommandView({ model, data, work, now, open }: { model: Model; data: DashboardData; work: WorkItem[]; now: Date; open: (view: View) => void }) {
@@ -1509,6 +1629,7 @@ const views = [
   { id: "command", label: "Centro de mando", short: "Mando", icon: LayoutDashboard, description: "Kilos pedidos, recordatorios y lo que necesita atención.", prompt: "Enséñame lo que necesita atención." },
   { id: "trends", label: "Tendencias", short: "Tendencias", icon: TrendingUp, description: "Cuántos kilos se piden y de qué tipo de granja.", prompt: "¿Cómo van los pedidos este mes?" },
   { id: "farms", label: "Granjas", short: "Granjas", icon: Sprout, description: "Lotes, silos y etapa de cada granja vigente.", prompt: "¿En qué etapa va cada granja?" },
+  { id: "silos", label: "Silos", short: "Silos", icon: Warehouse, description: "Nivel de cada silo, cuándo se vacía, espacio libre previsto y qué pedir.", prompt: "¿Qué silos se quedan sin pienso?" },
   { id: "operations", label: "Recordatorios y avisos", short: "Avisos", icon: BriefcaseBusiness, description: "Alarmas del reloj, pedidos recientes y granjas que piden atención.", prompt: "¿Qué alarmas están programadas?" },
 ] as const;
 
@@ -1710,6 +1831,7 @@ function GlassyDashboard({
               {view === "command" && <CommandView model={model} data={data} work={work} now={now} open={selectView} />}
               {view === "trends" && <TrendsView model={model} download={downloadReport} />}
               {view === "farms" && <FarmsView model={model} data={data} />}
+              {view === "silos" && <SilosView data={data} now={now} />}
               {view === "operations" && <OperationsView work={work} inspect={inspect} />}
             </div>
           </div>
