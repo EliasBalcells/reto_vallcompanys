@@ -465,13 +465,15 @@ class ValidatePedidoTest(unittest.TestCase):
         resultado = self.validar(brain, pedido(granja="0002", lote="03", pienso="CC-21M", kilos=6000))
         self.assert_rechazo(resultado, "pienso_medicado", "Pienso")
 
-    def test_secundario_que_no_esta_en_el_programa_se_rechaza(self):
+    def test_secundario_de_la_etapa_actual_vale_aunque_no_este_en_el_programa(self):
+        # Brain no incluye los secundarios en las filas del programa: basta con que
+        # el catálogo lo marque secundario de la etapa actual (límite: Prevista - Real).
         rows = [fila_etapa(1, "CC-11", real=0)]
         resultado = self.validar(
             brain_engorde(rows),
             pedido(granja="0002", lote="03", pienso="CC-SEC", kilos=6000),
         )
-        self.assert_rechazo(resultado, "pienso_etapa", "Pienso")
+        self.assertTrue(resultado["ok"], resultado["motivo"])
 
     def test_no_se_mezclan_circuitos(self):
         madres = self.validar(brain_madres(), pedido(pienso="CC-11", kilos=6000))

@@ -47,7 +47,7 @@ class PiensoSecundarioTest(unittest.TestCase):
         resultado = validar(brain, datos)
         self.assertEqual(resultado["codigo"], "pienso_secundario")
 
-    def test_secundario_de_otra_etapa_o_solo_en_el_catalogo(self):
+    def test_secundario_de_otra_etapa_no_vale_y_el_solo_del_catalogo_si(self):
         brain = brain_engorde(
             [
                 fila_etapa(1, "CC-11", real=10000, prevista=20000),
@@ -58,11 +58,12 @@ class PiensoSecundarioTest(unittest.TestCase):
         siguiente = validar(brain, pedido(granja="0002", lote="03", pienso="CC-22S", kilos=6000))
         self.assertEqual(siguiente["codigo"], "pienso_etapa")
 
+        # Un secundario que solo sale en el catálogo (como en Brain) vale en su etapa.
         solo_catalogo = validar(
             brain_engorde([fila_etapa(1, "CC-11", real=0)]),
             pedido(granja="0002", lote="03", pienso="CC-SEC", kilos=6000),
         )
-        self.assertEqual(solo_catalogo["codigo"], "pienso_etapa")
+        self.assertTrue(solo_catalogo["ok"], solo_catalogo["motivo"])
 
     def test_el_principal_no_se_limita_al_pendiente(self):
         # Prevista - Real = 2000, pero el máximo de la etapa es 14000.

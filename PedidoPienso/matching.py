@@ -174,8 +174,8 @@ def match_pienso(texto, piensos):
         for item in piensos:
             code = str(item["Pienso"])
             code_digits = re.sub(r"\D", "", code)
-            if code_digits and int(code_digits) == int(query_digits):
-                digit_matches.append(code)
+            if code_digits and int(code_digits) == int(query_digits) and code not in digit_matches:
+                digit_matches.append(code)  # el catálogo repite códigos: sin duplicados
         residual = _stripped(re.sub(r"\d+", " ", query_norm))
         if residual:
             matching_items = [

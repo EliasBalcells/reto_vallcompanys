@@ -1133,7 +1133,7 @@ class PedidoPiensoAgent:
                 creado = self.createPedido(trozo)
             except Exception as exc:  # el helper lanza si Brain falla
                 self.log("error creando pedido: %s", exc)
-                parms["Estado"] = "PP_CONFIRM"
+                self._quedan_por_crear(parms, trozos, ids)
                 aviso = f"He creado {', '.join(ids)}. " if ids else ""
                 self.set_message(
                     aviso + "No he podido crear el pedido. ¿Lo intento otra vez?",
@@ -1143,7 +1143,7 @@ class PedidoPiensoAgent:
             info = (creado or {}).get("pedido") or {}
             pedido_id = info.get("pedido_id")
             if pedido_id is None:
-                parms["Estado"] = "PP_CONFIRM"
+                self._quedan_por_crear(parms, trozos, ids)
                 aviso = f"He creado {', '.join(ids)}. " if ids else ""
                 self.set_message(aviso + "Brain no ha confirmado el pedido. ¿Lo intento otra vez?")
                 return
@@ -1166,6 +1166,15 @@ class PedidoPiensoAgent:
         parms["Estado"] = "PP_WAITING_REQUEST"
         if self.should_end_conversation_after_create(ultimo):
             self.end_conversation()
+
+    def _quedan_por_crear(self, parms, trozos, ids):
+        """Tras un fallo parcial deja en el estado solo las entregas que faltan.
+
+        Si se reintentara la lista entera, las ya creadas saldrían otra vez y
+        Brain tendría entregas duplicadas. Sigue en confirmación y validado: al
+        decir «sí» se crean solo las pendientes."""
+        parms["Pedido"] = list(trozos[len(ids):])
+        parms["Estado"] = "PP_CONFIRM"
 
     def validatePedido(self, pedido):
         """Valida las reglas de negocio de un pedido. No crea nada ni cierra el agente.
@@ -1730,16 +1739,17 @@ class PedidoPiensoAgent:
 
     def _resolver_codigos_linea(self, grupos, indice_piensos, indice_silos):
         for grupo in grupos:
-            ficha = self._ficha_pienso(grupo["pienso_bruto"], indice_piensos)
-            if ficha is None:
+            fichas = self._fichas_pienso(grupo["pienso_bruto"], indice_piensos)
+            if not fichas:
                 return _rechazo(
                     "pienso_no_oficial",
                     "El pienso no es un código oficial. Indica el código del pienso.",
                     "Indica el código del pienso.",
                     "Pienso",
                 )
-            grupo["pienso"] = _texto(ficha.get("Pienso"))
-            grupo["ficha"] = ficha
+            grupo["pienso"] = _texto(fichas[0].get("Pienso"))
+            grupo["fichas"] = fichas
+            grupo["ficha"] = fichas[0]
             for linea in grupo["lineas"]:
                 numero = _entero(linea["silo_bruto"])
                 silo = indice_silos.get(numero)
@@ -1757,17 +1767,38 @@ class PedidoPiensoAgent:
                 linea["capacidad"] = capacidad
         return None
 
-    def _ficha_pienso(self, texto, indice):
-        """Código oficial del catálogo. Solo ignora mayúsculas: no hay matching de nombres."""
+    def _fichas_pienso(self, texto, indice):
+        """Todas las fichas del catálogo con ese código oficial.
+
+        Solo ignora mayúsculas: no hay matching de nombres. El catálogo de Brain
+        repite algunos códigos con etapas distintas (CL-01 en las etapas 1 y 2,
+        CL-03 en la 1 y la 4): hay una ficha por etapa, y la que vale la elige
+        la validación según la etapa de la granja. Dos códigos que solo difieren
+        en mayúsculas no se dan por buenos.
+        """
         bruto = _texto(texto)
         if not bruto:
-            return None
+            return []
         candidatos = indice.get(bruto.casefold(), [])
-        if len(candidatos) == 1:
-            return candidatos[0]
         exactos = [ficha for ficha in candidatos if _texto(ficha.get("Pienso")) == bruto]
-        if len(exactos) == 1:
-            return exactos[0]
+        if exactos:
+            return exactos
+        if len({_texto(ficha.get("Pienso")) for ficha in candidatos}) == 1:
+            return candidatos
+        return []
+
+    def _ficha_pienso(self, texto, indice, etapa=None):
+        """La ficha de un código, o None si no es oficial o es ambigua.
+
+        Con un código repetido en el catálogo hace falta la ``etapa`` para saber
+        cuál de sus fichas se quiere."""
+        fichas = self._fichas_pienso(texto, indice)
+        if len(fichas) == 1:
+            return fichas[0]
+        if etapa is not None:
+            de_etapa = [ficha for ficha in fichas if _entero(ficha.get("Etapa")) == etapa]
+            if len(de_etapa) == 1:
+                return de_etapa[0]
         return None
 
     def _validar_capacidad_silos(self, grupos):
@@ -1910,6 +1941,7 @@ class PedidoPiensoAgent:
         kilos_por_etapa = {}
         secundarios = {}
         for grupo in grupos:
+            grupo["ficha"] = self._ficha_para_etapa(grupo, actual, siguiente)
             if _circuito_pienso(grupo["ficha"]) != "ENGORDE":
                 return (
                     _rechazo(
@@ -1928,11 +1960,10 @@ class PedidoPiensoAgent:
             etapa_permitida = etapa_catalogo == actual or (
                 not es_secundario and etapa_catalogo == siguiente
             )
-            if (
-                etapa_catalogo is None
-                or etapa_catalogo not in etapas_programa
-                or not etapa_permitida
-            ):
+            # El programa de Brain solo lista los piensos principales: un
+            # secundario no sale en sus filas, y basta con que su etapa exista.
+            en_programa = etapa_catalogo in (por_etapa if es_secundario else etapas_programa)
+            if etapa_catalogo is None or not en_programa or not etapa_permitida:
                 return (
                     _rechazo(
                         "pienso_etapa",
@@ -2043,14 +2074,30 @@ class PedidoPiensoAgent:
             )
         return None, actual
 
+    def _ficha_para_etapa(self, grupo, actual, siguiente):
+        """De las fichas de un código repetido, la que toca ahora: la de la etapa
+        actual y, si es principal, la de la siguiente. Si ninguna, la primera, y
+        la validación la rechaza por etapa."""
+        fichas = grupo.get("fichas") or [grupo["ficha"]]
+        for etapa in (actual, siguiente):
+            for ficha in fichas:
+                if _entero(ficha.get("Etapa")) != etapa:
+                    continue
+                if etapa == actual or ficha.get("Principal") is not False:
+                    return ficha
+        return fichas[0]
+
     def _validar_secundarios(self, secundarios, por_etapa):
-        """Cada secundario se limita al pendiente de su propia fila: Prevista - Real."""
+        """Cada secundario se limita a lo que queda de su etapa: Prevista - Real.
+
+        Si el programa trae una fila con el propio secundario, se usa esa; si no
+        (lo normal en Brain), la fila de referencia de la etapa."""
         for info in secundarios.values():
             filas = [
                 fila
                 for fila in por_etapa.get(info["etapa"], [])
                 if _texto(fila.get("Pienso")).casefold() == info["codigo"].casefold()
-            ]
+            ] or por_etapa.get(info["etapa"], [])
             limites = _limites_de_etapa(filas)
             if limites is None:
                 return _rechazo(
@@ -2547,7 +2594,7 @@ class PedidoPiensoAgent:
             limites = _limites_de_etapa(por_etapa.get(etapa, []))
             margen_etapa = max(0.0, limites["maximo"] - limites["real"]) if limites else None
             for fila in por_etapa.get(etapa, []):
-                ficha = self._ficha_pienso(fila.get("Pienso"), indice)
+                ficha = self._ficha_pienso(fila.get("Pienso"), indice, etapa)
                 if not isinstance(ficha, dict):
                     continue
                 codigo = _texto(ficha.get("Pienso"))
@@ -2577,6 +2624,29 @@ class PedidoPiensoAgent:
                     continue
                 vistos.add(codigo.casefold())
                 resultado.append((codigo, tope))
+            if etapa != actual or limites is None:
+                continue
+            # Los secundarios no salen en el programa: se ofrecen desde el catálogo,
+            # con lo que queda de la etapa (Prevista - Real) o el margen si es menor.
+            pendiente = max(0.0, limites["prevista"] - limites["real"])
+            margen = min(pendiente, margen_etapa) if margen_etapa is not None else pendiente
+            tope = self._tope_sugerido(margen)
+            if tope is None:
+                continue
+            secundarios = sorted(
+                {
+                    _texto(ficha.get("Pienso"))
+                    for fichas in indice.values()
+                    for ficha in fichas
+                    if ficha.get("Principal") is False
+                    and _entero(ficha.get("Etapa")) == etapa
+                    and not (etapa == ultima and ficha.get("Medicado") is True)
+                }
+            )
+            for codigo in secundarios:
+                if codigo and codigo.casefold() not in vistos:
+                    vistos.add(codigo.casefold())
+                    resultado.append((codigo, tope))
         return {"tipo": "ENGORDE", "piensos": resultado}
 
     def infoGranja(self, granja):
@@ -2682,7 +2752,7 @@ class PedidoPiensoAgent:
         indice = self._indice_piensos(piensos)
 
         def oficial(codigo):
-            ficha = self._ficha_pienso(codigo, indice)
+            ficha = self._ficha_pienso(codigo, indice, etapa)
             if not isinstance(ficha, dict) or ficha.get("Principal") is not True:
                 return None
             if _entero(ficha.get("Etapa")) != etapa:
