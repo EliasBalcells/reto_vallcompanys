@@ -331,6 +331,8 @@ uint16_t uiColorBubbleShadow();
 uint16_t uiColorAccentBlue();
 uint16_t uiColorAccentPink();
 uint16_t uiColorMutedText();
+uint16_t uiColorInk();
+uint16_t uiColorOnInk();
 void drawChatBackdrop();
 int currentSpeakerVolume();
 String singleLineStatus(const String& text);
