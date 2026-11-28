@@ -1,0 +1,10 @@
+{
+  "device_id": "raton13",
+  "farm": {
+    "Granja": "0010",
+    "Localidad": "NAVARRA",
+    "Nombre": "El Pinar",
+    "TipoGranja": "ENGORDE",
+    "Vigente": false
+  }
+}

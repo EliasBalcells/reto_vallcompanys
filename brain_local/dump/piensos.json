@@ -1,0 +1,104 @@
+{
+  "count": 14,
+  "device_id": "raton13",
+  "piensos": [
+    {
+      "Descripcion": "Starter medicado",
+      "Etapa": 1,
+      "Medicado": true,
+      "Pienso": "CL-01",
+      "Principal": false
+    },
+    {
+      "Descripcion": "Crecimiento medicado",
+      "Etapa": 1,
+      "Medicado": true,
+      "Pienso": "CL-02",
+      "Principal": true
+    },
+    {
+      "Descripcion": "Engorde medicado",
+      "Etapa": 1,
+      "Medicado": true,
+      "Pienso": "CL-03",
+      "Principal": false
+    },
+    {
+      "Descripcion": "Prestarter engorde",
+      "Etapa": 2,
+      "Medicado": false,
+      "Pienso": "CC-21",
+      "Principal": true
+    },
+    {
+      "Descripcion": "Starter engorde",
+      "Etapa": 2,
+      "Medicado": false,
+      "Pienso": "CC-22",
+      "Principal": false
+    },
+    {
+      "Descripcion": "Starter medicado",
+      "Etapa": 2,
+      "Medicado": true,
+      "Pienso": "CL-01",
+      "Principal": false
+    },
+    {
+      "Descripcion": "Crecimiento engorde",
+      "Etapa": 3,
+      "Medicado": false,
+      "Pienso": "CC-31",
+      "Principal": true
+    },
+    {
+      "Descripcion": "Crecimiento avanzado",
+      "Etapa": 3,
+      "Medicado": false,
+      "Pienso": "CC-32",
+      "Principal": false
+    },
+    {
+      "Descripcion": "Acabado engorde",
+      "Etapa": 4,
+      "Medicado": false,
+      "Pienso": "CC-41",
+      "Principal": true
+    },
+    {
+      "Descripcion": "Acabado final engorde",
+      "Etapa": 4,
+      "Medicado": false,
+      "Pienso": "CC-42",
+      "Principal": false
+    },
+    {
+      "Descripcion": "Engorde medicado",
+      "Etapa": 4,
+      "Medicado": true,
+      "Pienso": "CL-03",
+      "Principal": false
+    },
+    {
+      "Descripcion": "Reposicion madres",
+      "Etapa": null,
+      "Medicado": false,
+      "Pienso": "CM-20",
+      "Principal": true
+    },
+    {
+      "Descripcion": "Gestacion madres",
+      "Etapa": null,
+      "Medicado": false,
+      "Pienso": "CM-30",
+      "Principal": true
+    },
+    {
+      "Descripcion": "Lactacion madres",
+      "Etapa": null,
+      "Medicado": false,
+      "Pienso": "CM-40",
+      "Principal": true
+    }
+  ]
+}

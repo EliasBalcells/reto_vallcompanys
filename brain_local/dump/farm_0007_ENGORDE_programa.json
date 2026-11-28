@@ -1,0 +1,56 @@
+{
+  "device_id": "raton13",
+  "granja": "0007",
+  "program": {
+    "farm": {
+      "Granja": "0007",
+      "Localidad": "TOLEDO",
+      "Nombre": "La Dehesilla",
+      "TipoGranja": "ENGORDE",
+      "Vigente": false
+    },
+    "program_type": "ENGORDE",
+    "rows": [
+      {
+        "Descripcion": "Crecimiento medicado",
+        "Desvio": 25.0,
+        "DesvioInf": 25.0,
+        "Etapa": "1",
+        "Granja": "0007",
+        "Pienso": "CL-02",
+        "Prevista": 5400.0,
+        "Real": 0.0
+      },
+      {
+        "Descripcion": "Prestarter engorde",
+        "Desvio": 25.0,
+        "DesvioInf": 25.0,
+        "Etapa": "2",
+        "Granja": "0007",
+        "Pienso": "CC-21",
+        "Prevista": 12000.0,
+        "Real": 0.0
+      },
+      {
+        "Descripcion": "Crecimiento engorde",
+        "Desvio": 40.0,
+        "DesvioInf": 25.0,
+        "Etapa": "3",
+        "Granja": "0007",
+        "Pienso": "CC-31",
+        "Prevista": 22500.0,
+        "Real": 0.0
+      },
+      {
+        "Descripcion": "Acabado engorde",
+        "Desvio": 50.0,
+        "DesvioInf": 25.0,
+        "Etapa": "4",
+        "Granja": "0007",
+        "Pienso": "CC-41",
+        "Prevista": 33000.0,
+        "Real": 0.0
+      }
+    ]
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "device_id": "raton13",
+  "farm": {
+    "Granja": "0009",
+    "Localidad": "HUESCA",
+    "Nombre": "Los Olivos",
+    "TipoGranja": "ENGORDE",
+    "Vigente": true
+  }
+}

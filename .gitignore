@@ -25,3 +25,6 @@ dashboard/data/
 
 # Panel React: dependencias de Node (el build va a dashboard/static/glass/)
 dashboard-ui/node_modules/
+
+# Copia local de Brain: se regenera desde brain_local/dump/
+brain_local/brain_local.sqlite3

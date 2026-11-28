@@ -1,0 +1,10 @@
+{
+  "device_id": "raton13",
+  "farm": {
+    "Granja": "0005",
+    "Localidad": "SEGOVIA",
+    "Nombre": "El Encinar",
+    "TipoGranja": "ENGORDE",
+    "Vigente": true
+  }
+}

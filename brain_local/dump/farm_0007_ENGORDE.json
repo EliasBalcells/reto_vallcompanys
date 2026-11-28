@@ -1,0 +1,10 @@
+{
+  "device_id": "raton13",
+  "farm": {
+    "Granja": "0007",
+    "Localidad": "TOLEDO",
+    "Nombre": "La Dehesilla",
+    "TipoGranja": "ENGORDE",
+    "Vigente": false
+  }
+}
