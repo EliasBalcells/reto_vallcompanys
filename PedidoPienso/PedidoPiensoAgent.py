@@ -131,6 +131,17 @@ def pide_mensaje(texto):
     return bool(MENSAJE_RE.search(t) or INFO_MENSAJE_RE.search(t))
 
 
+# Fichar por voz y preguntar dónde estoy.
+FICHAJE_RE = re.compile(
+    r"\bficha(me|r)?\b.*\b(entrada|salida)\b|\b(he llegado|acabo de llegar|estoy llegando) (a|al)\b|"
+    r"\b(me voy|salgo|me marcho) de\b|\b(donde estoy|en que granja estoy|donde me ubicas)\b"
+)
+
+
+def pide_fichaje(texto):
+    return bool(FICHAJE_RE.search(normalize(texto)))
+
+
 def quiere_salir(texto):
     """True si el texto del usuario pide salir del agente (regla 10)."""
     t = normalize(texto)
@@ -619,6 +630,8 @@ class PedidoPiensoAgent:
         "PP_INFO_PRESENTES",
         "PP_MENSAJE_ENVIAR",
         "PP_INFO_MENSAJES",
+        "PP_FICHAR",
+        "PP_INFO_UBICACION",
         "PP_INFO_AVISOS",
         "PP_INFO_RECOMENDACIONES",
     }
@@ -647,6 +660,8 @@ class PedidoPiensoAgent:
         "PP_INFO_PRESENTES",
         "PP_MENSAJE_ENVIAR",
         "PP_INFO_MENSAJES",
+        "PP_FICHAR",
+        "PP_INFO_UBICACION",
         "PP_INFO_AVISOS",
         "PP_INFO_RECOMENDACIONES",
         "PP_EXIT",
@@ -748,6 +763,7 @@ class PedidoPiensoAgent:
     def validateResponse(self):
         self._info_granja = None
         self._nombres_granja = {}
+        self._granja_por_fichaje = None
         self._validar_respuesta()
         # Opcional 5: info de la granja delante de la respuesta, solo el turno
         # en que la granja queda validada por primera vez.
@@ -757,6 +773,12 @@ class PedidoPiensoAgent:
                 f"{texto} {self.chatGPTResponse.get('Message_text', '')}".strip(),
                 f"{voz} {self.chatGPTResponse.get('Message_voice', '')}".strip(),
             )
+        # Granja deducida de los fichajes: se dice una vez, al empezar el pedido.
+        ubic = self._granja_por_fichaje
+        if ubic and self.chatGPTResponse["ModelParms"].get("Estado") in ("PP_CAPTURE", "PP_CONFIRM"):
+            aviso = f"Granja: {self._nombre_granja(ubic['granja'])}, donde has fichado a las {self._hora(ubic['desde'])}."
+            self.set_message(f"{aviso} {self.chatGPTResponse.get('Message_text', '')}".strip(),
+                             f"En {self._nombre_granja(ubic['granja'])}. {self.chatGPTResponse.get('Message_voice', '')}".strip())
 
     def _validar_respuesta(self):
         respuesta = self.chatGPTResponse if isinstance(self.chatGPTResponse, dict) else {}
@@ -779,6 +801,10 @@ class PedidoPiensoAgent:
             estado = "PP_EXIT"
         elif estado == "PP_WAITING_REQUEST" and pide_parte(self.userMessageText):
             estado = "PP_INFO_PARTE"
+        elif estado == "PP_WAITING_REQUEST" and re.search(r"\b(donde estoy|en que granja estoy|donde me ubicas)\b", normalize(self.userMessageText)):
+            estado = "PP_INFO_UBICACION"
+        elif estado == "PP_WAITING_REQUEST" and pide_fichaje(self.userMessageText):
+            estado = "PP_FICHAR"
         elif estado == "PP_WAITING_REQUEST" and INFO_MENSAJE_RE.search(normalize(self.userMessageText)):
             estado = "PP_INFO_MENSAJES"
         elif estado == "PP_WAITING_REQUEST" and MENSAJE_RE.search(normalize(self.userMessageText)):
@@ -829,6 +855,8 @@ class PedidoPiensoAgent:
             # Simulación: el pedido hipotético solo vive en este turno; el pedido
             # en curso se restaura intacto justo debajo.
             self._simulacion = copy.deepcopy(consultado) if estado == "PP_INFO_SIMULAR" else None
+            # Fichaje por voz: entrada o salida.
+            self._fichaje = model_parms.get("Fichaje") if isinstance(model_parms.get("Fichaje"), dict) else {}
             # Mensajes a otros trabajadores: para quién, qué texto y por qué rol.
             self._mensaje = model_parms.get("Mensaje") if isinstance(model_parms.get("Mensaje"), dict) else {}
             # Libro sanitario: síntomas, afectados, bajas y causa que dicta el usuario.
@@ -870,6 +898,14 @@ class PedidoPiensoAgent:
 
         pedido = self._normalizar_pedido(pedidos[0] if pedidos else self.build_default_pedido())
         parms["Pedido"] = [pedido]
+
+        # Sin granja dicha: la granja en la que ha fichado quien lleva el reloj (Tempo).
+        prev_sin_granja = not (isinstance(prev_pedido, dict) and _texto(prev_pedido.get("Granja")))
+        if not pedido["Granja"] and estado in ("PP_CAPTURE", "PP_CONFIRM", "PP_CREATE") and prev_sin_granja:
+            ubic = self._mi_ubicacion()
+            if ubic:
+                pedido["Granja"] = ubic["granja"]
+                self._granja_por_fichaje = ubic
 
         # Regla 7: matching de voz a códigos oficiales. Primero la granja.
         aclaracion = self._resolver_granja(pedido)
@@ -2994,6 +3030,10 @@ class PedidoPiensoAgent:
                 texto, voz = self._parte_del_dia()
             elif estado == "PP_INFO_PRESENTES":
                 texto, voz = self._info_presentes()
+            elif estado == "PP_FICHAR":
+                texto, voz = self._fichar()
+            elif estado == "PP_INFO_UBICACION":
+                texto, voz = self._info_ubicacion()
             elif estado == "PP_MENSAJE_ENVIAR":
                 texto, voz = self._enviar_mensaje()
             elif estado == "PP_INFO_MENSAJES":
@@ -3184,12 +3224,16 @@ class PedidoPiensoAgent:
             res = self.validatePedido(pedido)
         return res
 
-    def _granja_para_consulta(self, obligatoria):
+    def _granja_para_consulta(self, obligatoria, usar_ubicacion=True):
         """Granja por la que se pregunta; si no dice ninguna, la del pedido en curso."""
         texto = getattr(self, "_granja_consulta", "")
         if not texto:
             pedido = (self.chatGPTResponse["ModelParms"].get("Pedido") or [{}])[0]
             texto = _texto(pedido.get("Granja"))
+        if not texto and usar_ubicacion and not re.search(r"\b(granjas|todas|todos|cada granja|en general)\b", normalize(self.userMessageText)):
+            ubic = self._mi_ubicacion()
+            if ubic:
+                texto = ubic["granja"]
         if not texto:
             return None, ("¿De qué granja?" if obligatoria else None)
         farms = self.brain_api["get_farms"](vigente_only=False).get("farms") or []
@@ -3354,7 +3398,7 @@ class PedidoPiensoAgent:
             if elegido is None:
                 return f"No tengo ningún programado con el n.º {numero}.", "No encuentro ese programado."
         else:
-            granja, _ = self._granja_para_consulta(obligatoria=False)
+            granja, _ = self._granja_para_consulta(obligatoria=False, usar_ubicacion=False)
             candidatos = [f for f in pendientes if not granja or f["granja"] == granja]
             if len(candidatos) == 1:
                 elegido = candidatos[0]
@@ -3829,6 +3873,63 @@ class PedidoPiensoAgent:
         if pendientes:
             texto += f" y {len(pendientes)} pendiente{'s' if len(pendientes) > 1 else ''} ({self._enumerar(sorted({m['destinatario'] for m in pendientes}))})"
         return texto + ".", f"{len(de_hoy)} mensajes, {len(pendientes)} pendientes."
+
+
+    # ------------------------------------------------------------------
+    # Ubicación por fichajes: el reloj sabe en qué granja está quien lo lleva.
+    # ------------------------------------------------------------------
+    def _mi_ubicacion(self):
+        """{"granja", "desde", "empleado"} según los fichajes, o None. Se calcula una vez por turno."""
+        if not hasattr(self, "_ubicacion_cache"):
+            try:
+                self._ubicacion_cache = presencia.ubicacion(self.payload.get("device_id"), self._granjas_vigentes())
+            except Exception as exc:
+                self.log("ubicación no disponible: %s", exc)
+                self._ubicacion_cache = None
+        return self._ubicacion_cache
+
+    def _fichar(self):
+        farms = self._granjas_vigentes()
+        yo = presencia.empleado_del_reloj(self.payload.get("device_id"), farms)
+        if not yo:
+            return "Este reloj no está asignado a nadie en el sistema de fichajes.", "El reloj no tiene a nadie asignado."
+        datos = getattr(self, "_fichaje", {}) or {}
+        tipo = normalize(datos.get("Tipo") or "")
+        if not tipo:
+            tipo = "salida" if re.search(r"\b(salida|me voy|salgo|me marcho)\b", normalize(self.userMessageText)) else "entrada"
+        ahora = datetime.now()
+        nombre_persona = yo["nombre"].split()[0]
+        if tipo.startswith("salida"):
+            ubic = self._mi_ubicacion()
+            if not ubic:
+                return f"{nombre_persona}, no te consta ninguna entrada fichada.", "No tienes ninguna entrada fichada."
+            presencia.fichar(yo["id"], ubic["granja"], "S", ahora)
+            self._ubicacion_cache = None
+            lugar = self._nombre_granja(ubic["granja"])
+            return f"Salida fichada de {lugar} a las {ahora:%H:%M}, {nombre_persona}.", f"Salida fichada de {lugar}."
+        granja = _texto(getattr(self, "_granja_consulta", ""))
+        if not granja:
+            return "¿En qué granja ficho la entrada?", "¿En qué granja?"
+        farms_todas = self.brain_api["get_farms"](vigente_only=False).get("farms") or []
+        res = match_granja(granja, farms_todas)
+        if res["status"] != "ok":
+            return f"No encuentro la granja «{granja}».", "No encuentro esa granja."
+        presencia.fichar(yo["id"], res["value"], "E", ahora)
+        self._ubicacion_cache = None
+        lugar = self._nombre_granja(res["value"])
+        return (f"Entrada fichada en {lugar} a las {ahora:%H:%M}, {nombre_persona}. "
+                f"Ya no hace falta que me digas la granja.", f"Entrada fichada en {lugar}.")
+
+    def _info_ubicacion(self):
+        ubic = self._mi_ubicacion()
+        yo = presencia.empleado_del_reloj(self.payload.get("device_id"), self._granjas_vigentes())
+        quien = yo["nombre"].split()[0] if yo else ""
+        if not ubic:
+            return (f"No te ubico{', ' + quien if quien else ''}: no has fichado la entrada en ninguna granja. "
+                    "Dime «ficha mi entrada en …».", "No has fichado en ninguna granja.")
+        lugar = self._nombre_granja(ubic["granja"])
+        return (f"Estás en {lugar}{', ' + quien if quien else ''}: fichaste la entrada a las {self._hora(ubic['desde'])}.",
+                f"Estás en {lugar}.")
 
     def createPedido(self, pedido):
         """Crea en Brain un pedido ya validado y normalizado (salida de validatePedido)."""

@@ -116,6 +116,12 @@ Estados:
     en `Pedido[0].Granja` si la nombra.
   - `PP_INFO_MENSAJES`: si alguien ha recibido un mensaje o qué mensajes se han enviado
     ("¿ha recibido Marta el mensaje?"): `ModelParms.Mensaje.Para` con el nombre si lo dice.
+  - `PP_FICHAR`: fichar la entrada o la salida de quien lleva el reloj ("ficha mi entrada
+    en Can Rovira", "he llegado a Los Almendros", "ficha mi salida", "me voy de la granja").
+    `ModelParms.Fichaje` = {"Tipo": "entrada" | "salida"} y la granja en `Pedido[0].Granja`.
+  - `PP_INFO_UBICACION`: en qué granja está ("¿dónde estoy?", "¿en qué granja estoy?").
+  Si el usuario NO nombra la granja (en un pedido o en una consulta), déjala vacía: el
+  backend usa la granja en la que ha fichado quien lleva el reloj. No preguntes por ella.
   En una consulta, si el usuario nombra una granja, pon SOLO lo que dice en
   `Pedido[0].Granja` y deja el resto vacío; el backend no tocará el pedido en curso.
   Si no nombra ninguna, devuelve el `Pedido` del estado previo sin cambios.

@@ -164,7 +164,8 @@ def presentes(farms, granja=None, ahora=None):
     try:
         filas = conn.execute(_CONSULTA_PRESENTES, {
             "desde": (ahora - timedelta(hours=VENTANA_HORAS)).strftime(FORMATO),
-            "ahora": ahora.strftime(FORMATO), "granja": granja,
+            # Margen de unos segundos: un marcaje recién hecho por voz cuenta ya.
+            "ahora": (ahora + timedelta(seconds=5)).strftime(FORMATO), "granja": granja,
         }).fetchall()
         return [dict(f) for f in filas]
     finally:
@@ -176,6 +177,10 @@ def fichar(empleado_id, granja, tipo, ahora=None):
     ahora = ahora or datetime.now()
     conn = _conn()
     try:
+        # Un marcaje siempre queda después del anterior de esa persona (si no, empatarían).
+        ultimo = conn.execute("SELECT MAX(fecha_hora) FROM tempo_marcajes WHERE empleado_id = ?", (empleado_id,)).fetchone()[0]
+        if ultimo and ahora.strftime(FORMATO) <= ultimo:
+            ahora = datetime.strptime(ultimo, FORMATO) + timedelta(seconds=1)
         conn.execute(
             "INSERT OR IGNORE INTO tempo_marcajes (empleado_id, terminal_id, fecha_hora, tipo) VALUES (?, ?, ?, ?)",
             (empleado_id, f"T{granja}-01", ahora.strftime(FORMATO), tipo),
@@ -190,3 +195,55 @@ def nombre_corto_puesto(puesto):
     «Servicio veterinario» se queda igual."""
     corto = puesto.split(" (")[0]
     return "responsable" if corto.startswith("Responsable") else corto.lower()
+
+
+# ---------------------------------------------------------------------------
+# Ubicación del reloj: quién lo lleva y en qué granja ha fichado la entrada.
+# ---------------------------------------------------------------------------
+# Por defecto el reloj lo lleva la persona responsable de la primera granja (id 100).
+# Se puede cambiar con la variable de entorno RELOJ_EMPLEADO_ID o con asignar_reloj().
+EMPLEADO_RELOJ_POR_DEFECTO = 100
+
+_SCHEMA_RELOJ = """
+CREATE TABLE IF NOT EXISTS tempo_relojes (device_id TEXT PRIMARY KEY, empleado_id INTEGER NOT NULL);
+"""
+
+
+def asignar_reloj(device_id, empleado_id):
+    conn = _conn()
+    try:
+        conn.executescript(_SCHEMA_RELOJ)
+        conn.execute("INSERT OR REPLACE INTO tempo_relojes VALUES (?, ?)", (str(device_id), int(empleado_id)))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def empleado_del_reloj(device_id, farms):
+    """La persona que lleva el reloj (dict con id, nombre y puesto)."""
+    import os
+
+    preparar(farms)
+    conn = _conn()
+    try:
+        conn.executescript(_SCHEMA_RELOJ)
+        fila = conn.execute("SELECT empleado_id FROM tempo_relojes WHERE device_id = ?", (str(device_id or ""),)).fetchone()
+        emp_id = fila[0] if fila else int(os.environ.get("RELOJ_EMPLEADO_ID", EMPLEADO_RELOJ_POR_DEFECTO))
+        emp = conn.execute("SELECT * FROM tempo_empleados WHERE id = ?", (emp_id,)).fetchone()
+        return dict(emp) if emp else None
+    finally:
+        conn.close()
+
+
+def ubicacion(device_id, farms, ahora=None):
+    """Granja en la que está quien lleva el reloj, según su último marcaje en un
+    fichador maestro: {"granja", "desde", "empleado"} o None si no ha fichado la entrada."""
+    if not device_id:
+        return None  # sin reloj identificado no hay a quién ubicar
+    emp = empleado_del_reloj(device_id, farms)
+    if not emp:
+        return None
+    aqui = next((p for p in presentes(farms, ahora=ahora) if p["id"] == emp["id"]), None)
+    if not aqui:
+        return None
+    return {"granja": aqui["granja"], "desde": aqui["desde"], "empleado": emp}
