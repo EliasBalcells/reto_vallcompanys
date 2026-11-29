@@ -8,6 +8,22 @@ Run locally:
 
 import logging
 import os
+
+
+def _cargar_env_local(ruta=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.local")):
+    """Carga KEY=valor de .env.local (fuera de git) sin pisar variables ya definidas.
+    Ahí van ANTHROPIC_API_KEY, LLM_PROVIDER y BRAIN_FUENTE cuando Brain no está disponible."""
+    if not os.path.exists(ruta):
+        return
+    with open(ruta, encoding="utf-8") as f:
+        for linea in f:
+            linea = linea.strip()
+            if linea and not linea.startswith("#") and "=" in linea:
+                clave, valor = linea.split("=", 1)
+                os.environ.setdefault(clave.strip(), valor.strip().strip('"').strip("'"))
+
+
+_cargar_env_local()
 from datetime import datetime
 from urllib.parse import urljoin
 
@@ -163,10 +179,10 @@ def build_pedido_pienso_brain_api():
     if os.environ.get("BRAIN_FUENTE", "").lower() == "local":
         from brain_local import db as brain_local_db
 
-        def create_pedido_local(**_):
-            raise RuntimeError("Modo local (BRAIN_FUENTE=local): no se crean pedidos en Brain.")
+        from brain_local import servicios
 
-        return dict(brain_local_db.api(), create_pedido=create_pedido_local)
+        # Los pedidos se crean en la réplica local (ids desde 10000), no en Brain.
+        return dict(brain_local_db.api(), create_pedido=servicios.create_pedido)
     return {
         "get_farms": get_farms,
         "get_farm": get_farm,
@@ -179,6 +195,10 @@ def build_pedido_pienso_brain_api():
 
 
 def build_recordatorios_brain_api():
+    if os.environ.get("BRAIN_FUENTE", "").lower() == "local":
+        from brain_local import servicios
+
+        return servicios.crear_api_recordatorios(DEVICE_ID)
     return {
         "list_reminders": list_reminders,
         "create_reminder": create_reminder,
