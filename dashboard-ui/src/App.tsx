@@ -12,7 +12,7 @@ async function load(path: string, signal: AbortSignal) {
   return response.json();
 }
 
-/** Sigue el tema de la página (clase `dark`, data-theme o preferencia del sistema). */
+/** Follows the page theme (`dark` class, data-theme or the system preference). */
 function useWorkspaceTheme() {
   const [dark, setDark] = useState(false);
   useEffect(() => {
@@ -57,8 +57,8 @@ export default function App() {
         actualizado: failures.length < 3 ? new Date() : previous.actualizado,
       }));
       setError(failures.length ? failures.join("; ") : null);
-      // Libro sanitario, tiempo, consumo, informe y recomendaciones: secundarios.
-      // Llegan después y, si alguno falla, el resto del panel sigue igual.
+      // Health book, weather, consumption, report and recommendations: secondary.
+      // They arrive later and, if one fails, the rest of the panel carries on.
       const [sanidad, tiempo, consumo, parte, recomendaciones, silos, presentes, mensajes] = await Promise.allSettled([
         load("sanidad", controller.signal), load("tiempo", controller.signal), load("consumo", controller.signal),
         load("parte", controller.signal), load("recomendaciones", controller.signal), load("silos", controller.signal),

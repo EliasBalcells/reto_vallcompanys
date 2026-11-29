@@ -1,17 +1,16 @@
-"""Personas presentes en cada granja, replicando la consulta al sistema de fichaje Tempo.
+"""People present on each farm, replicating the query to the Tempo clock-in system.
 
-En Vall Companys el personal ficha en terminales Tempo. Aquí no tenemos acceso a esa
-base, así que se replica en la base local (brain_local) con DATOS SIMULADOS:
+At Vall Companys staff clock in on Tempo terminals. We have no access to that
+database, so it is replicated in the local database (brain_local) with SIMULATED DATA:
 
-- tempo_empleados: personas ficticias con su puesto;
-- tempo_terminales: los fichadores de cada granja; uno es el «maestro» (entrada);
-- tempo_marcajes: entradas (E) y salidas (S) con fecha y hora.
+- tempo_empleados: fictional people with their job;
+- tempo_terminales: each farm's clock terminals; one is the «master» (entry);
+- tempo_marcajes: entries (E) and exits (S) with date and time.
 
-«Presentes» es lo que devolvería la consulta a Tempo: quien tiene como ÚLTIMO
-marcaje en el fichador maestro de la granja una ENTRADA, en las últimas 16 h
-(así cuenta el turno de noche). Los marcajes se generan de forma repetible según
-el día y la hora: turnos de mañana y tarde, noche en las granjas de madres y
-visitas del veterinario. Nombres inventados, sin datos personales reales.
+«Present» is what the Tempo query would return: whoever has an ENTRY as their LAST
+mark on the farm's master terminal, within the last 16 h (so night shifts count).
+Marks are generated repeatably from the day and hour: morning and afternoon shifts,
+night on the sow farms, and vet visits. Invented names, no real personal data.
 """
 import hashlib
 from datetime import datetime, timedelta
@@ -56,7 +55,7 @@ def _conn():
 
 
 def _h(*partes):
-    """Número repetible en [0, 1) a partir de un texto."""
+    """Repeatable number in [0, 1) from a text."""
     return int(hashlib.md5("|".join(map(str, partes)).encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
 
 
@@ -65,7 +64,7 @@ def _min(base, desde, hasta, *semilla):
 
 
 def preparar(farms):
-    """Crea empleados y terminales de las granjas (idempotente). Devuelve el plantel por granja."""
+    """Creates employees and terminals for the farms (idempotent). Returns the staff per farm."""
     conn = _conn()
     try:
         plantel, i = {}, 0
@@ -79,7 +78,7 @@ def preparar(farms):
             for puesto in puestos:
                 emp_id = 100 + i
                 nombre = _NOMBRES[i] if i < len(_NOMBRES) else f"{_NOMBRES[i % len(_NOMBRES)]} {i // len(_NOMBRES) + 1}"
-                # REPLACE: así una base creada antes se corrige si cambia la lista de nombres.
+                # REPLACE: so a database created earlier is corrected if the names list changes.
                 conn.execute("INSERT OR REPLACE INTO tempo_empleados VALUES (?, ?, ?, ?)", (emp_id, nombre, puesto, g))
                 plantel[g].append((emp_id, puesto))
                 i += 1
@@ -92,24 +91,24 @@ def preparar(farms):
 
 
 def _plan_dia(dia, plantel):
-    """Marcajes previstos de un día: (empleado, granja, fecha_hora, tipo)."""
+    """Planned marks for a day: (employee, farm, datetime, type)."""
     base = datetime(dia.year, dia.month, dia.day)
     marcas = []
     for g, empleados in plantel.items():
         for emp_id, puesto in empleados:
             if _h(dia, emp_id, "libra") < 0.12 and "Responsable" not in puesto:
-                continue  # día libre
+                continue  # day off
             if "mañana" in puesto or "Responsable" in puesto:
                 entra = _min(base, 6 * 60 + 30, 8 * 60 + 15, dia, emp_id, "e")
                 sale = _min(base, 14 * 60, 15 * 60 + 30, dia, emp_id, "s")
             elif "tarde" in puesto:
                 entra = _min(base, 14 * 60, 15 * 60, dia, emp_id, "e")
                 sale = _min(base, 21 * 60 + 30, 22 * 60 + 30, dia, emp_id, "s")
-            else:  # noche: entra hoy y sale mañana
+            else:  # night: enters today and leaves tomorrow
                 entra = _min(base, 21 * 60 + 45, 22 * 60 + 15, dia, emp_id, "e")
                 sale = _min(base + timedelta(days=1), 6 * 60, 6 * 60 + 30, dia, emp_id, "s")
             marcas += [(emp_id, g, entra, "E"), (emp_id, g, sale, "S")]
-    # Visitas del veterinario: cada veterinario visita una granja distinta por la mañana.
+    # Vet visits: each vet visits a different farm in the morning.
     granjas = sorted(plantel)
     for j, vet in enumerate((900, 901)):
         if granjas and _h(dia, vet, "visita") < 0.85:
@@ -120,7 +119,7 @@ def _plan_dia(dia, plantel):
 
 
 def sincronizar(farms, ahora=None):
-    """Simula lo que el fichador maestro habría registrado hasta `ahora` (ayer y hoy)."""
+    """Simulates what the master terminal would have recorded up to `ahora` (yesterday and today)."""
     ahora = ahora or datetime.now()
     plantel = preparar(farms)
     conn = _conn()
@@ -137,8 +136,8 @@ def sincronizar(farms, ahora=None):
         conn.close()
 
 
-# Consulta equivalente a la de Tempo: último marcaje de cada persona en el fichador
-# maestro de la granja; está presente si ese último marcaje es una entrada.
+# Query equivalent to Tempo's: each person's last mark on the farm's master clock;
+# present if that last mark is an entry.
 _CONSULTA_PRESENTES = """
 SELECT e.id, e.nombre, e.puesto, t.granja, m.fecha_hora AS desde
 FROM tempo_marcajes m
@@ -157,14 +156,14 @@ ORDER BY t.granja, m.fecha_hora
 
 
 def presentes(farms, granja=None, ahora=None):
-    """Lista de personas presentes ahora (todas las granjas o una)."""
+    """List of people present now (all farms or one)."""
     ahora = ahora or datetime.now()
     sincronizar(farms, ahora)
     conn = _conn()
     try:
         filas = conn.execute(_CONSULTA_PRESENTES, {
             "desde": (ahora - timedelta(hours=VENTANA_HORAS)).strftime(FORMATO),
-            # Margen de unos segundos: un marcaje recién hecho por voz cuenta ya.
+            # A few seconds of margin: a mark just made by voice already counts.
             "ahora": (ahora + timedelta(seconds=5)).strftime(FORMATO), "granja": granja,
         }).fetchall()
         return [dict(f) for f in filas]
@@ -173,11 +172,11 @@ def presentes(farms, granja=None, ahora=None):
 
 
 def fichar(empleado_id, granja, tipo, ahora=None):
-    """Registra un marcaje en el fichador maestro (para pruebas o una futura integración)."""
+    """Records a mark on the master terminal (for tests or a future integration)."""
     ahora = ahora or datetime.now()
     conn = _conn()
     try:
-        # Un marcaje siempre queda después del anterior de esa persona (si no, empatarían).
+        # A mark always lands after that person's previous one (otherwise they would tie).
         ultimo = conn.execute("SELECT MAX(fecha_hora) FROM tempo_marcajes WHERE empleado_id = ?", (empleado_id,)).fetchone()[0]
         if ultimo and ahora.strftime(FORMATO) <= ultimo:
             ahora = datetime.strptime(ultimo, FORMATO) + timedelta(seconds=1)
@@ -192,16 +191,16 @@ def fichar(empleado_id, granja, tipo, ahora=None):
 
 def nombre_corto_puesto(puesto):
     """«Turno de noche (partos)» -> «turno de noche»; «Responsable de granja» -> «responsable»;
-    «Servicio veterinario» se queda igual."""
+    «Servicio veterinario» stays the same."""
     corto = puesto.split(" (")[0]
     return "responsable" if corto.startswith("Responsable") else corto.lower()
 
 
 # ---------------------------------------------------------------------------
-# Ubicación del reloj: quién lo lleva y en qué granja ha fichado la entrada.
+# Watch location: who wears it and on which farm they clocked in.
 # ---------------------------------------------------------------------------
-# Por defecto el reloj lo lleva la persona responsable de la primera granja (id 100).
-# Se puede cambiar con la variable de entorno RELOJ_EMPLEADO_ID o con asignar_reloj().
+# By default the watch is worn by the manager of the first farm (id 100).
+# Can be changed with the RELOJ_EMPLEADO_ID environment variable or asignar_reloj().
 EMPLEADO_RELOJ_POR_DEFECTO = 100
 
 _SCHEMA_RELOJ = """
@@ -220,7 +219,7 @@ def asignar_reloj(device_id, empleado_id):
 
 
 def empleado_del_reloj(device_id, farms):
-    """La persona que lleva el reloj (dict con id, nombre y puesto)."""
+    """The person wearing the watch (dict with id, name and job)."""
     import os
 
     preparar(farms)
@@ -236,10 +235,10 @@ def empleado_del_reloj(device_id, farms):
 
 
 def ubicacion(device_id, farms, ahora=None):
-    """Granja en la que está quien lleva el reloj, según su último marcaje en un
-    fichador maestro: {"granja", "desde", "empleado"} o None si no ha fichado la entrada."""
+    """Farm where the watch wearer is, from their last mark on a master
+    terminal: {"granja", "desde", "empleado"} or None if they have not clocked in."""
     if not device_id:
-        return None  # sin reloj identificado no hay a quién ubicar
+        return None  # no identified watch wearer, nobody to locate
     emp = empleado_del_reloj(device_id, farms)
     if not emp:
         return None

@@ -1,9 +1,9 @@
-"""Planificación por silo: nivel, cuándo se vacía, espacio libre previsto y qué pedir.
+"""Per-silo planning: level, when it empties, expected free room and what to order.
 
-Se apoya en el stock SIMULADO de PedidoPienso/stock.py (Brain no da el nivel de los
-silos): kg actuales y consumo diario repartido entre los silos de la granja. Los
-pedidos ya creados ya están sumados al stock; los programados pendientes se añaden
-como entregas futuras a su hora. Todo son estimaciones y así se presentan.
+Built on the SIMULATED stock of PedidoPienso/stock.py (Brain does not give silo
+levels): current kg and daily consumption split across the farm's silos. Orders
+already created are already added to the stock; pending scheduled ones are added
+as future deliveries at their time. Everything is an estimate and shown as such.
 """
 import json
 from datetime import datetime, timedelta
@@ -12,8 +12,8 @@ from PedidoPienso import programados, stock
 
 AVISO = "Estimación con stock simulado: Brain no da el nivel real de los silos."
 DIAS_PROYECCION = 14
-UMBRAL_DIAS = 5          # avisar si un silo se vacía antes de esto
-MARGEN_DIAS = 2          # pedir con este margen antes de vaciarse
+UMBRAL_DIAS = 5          # warn if a silo empties before this
+MARGEN_DIAS = 2          # order with this margin before it empties
 LIBRE_EN = (3, 7)
 
 
@@ -25,7 +25,7 @@ def _entero(valor):
 
 
 def _pienso_por_silo(brain_api, granja, silos):
-    """MADRES: el pienso que el programa asigna a cada silo. ENGORDE: el de la etapa actual."""
+    """MADRES: the feed the program assigns to each silo. ENGORDE: the current stage's."""
     programa = brain_api["get_farm_program"](granja).get("program") or {}
     filas = [f for f in programa.get("rows") or [] if isinstance(f, dict)]
     tipo = str(programa.get("program_type") or "").upper()
@@ -44,7 +44,7 @@ def _pienso_por_silo(brain_api, granja, silos):
 
 
 def _entregas_programadas(granja):
-    """{silo: [{"fecha": datetime, "kilos": float, "programado": id}]} de los programados pendientes."""
+    """{silo: [{"fecha": datetime, "kilos": float, "programado": id}]} of the pending scheduled orders."""
     salida = {}
     for fila in programados.listar(estado="pendiente", granja=granja):
         cuando = datetime.strptime(fila["ejecutar"], programados.FORMATO)
@@ -63,7 +63,7 @@ def _entregas_programadas(granja):
 
 
 def plan_granja(brain_api, granja, ahora=None, dias=DIAS_PROYECCION):
-    """Planificación de los silos de una granja, o None si no tiene silos."""
+    """Plan for a farm's silos, or None if it has no silos."""
     ahora = ahora or datetime.now()
     estado = stock.estado(brain_api, granja, ahora)
     if not estado:
@@ -77,7 +77,7 @@ def plan_granja(brain_api, granja, ahora=None, dias=DIAS_PROYECCION):
     for s in estado["silos"]:
         cap, kg = s["capacidad"], s["kg"]
         futuras = sorted(entregas.get(s["silo"], []), key=lambda e: e["fecha"])
-        # Proyección día a día: baja el consumo y suben las entregas programadas.
+        # Day-by-day projection: consumption goes down, scheduled deliveries go up.
         proyeccion, nivel = [], kg
         for d in range(dias + 1):
             momento = ahora + timedelta(days=d)
@@ -88,7 +88,7 @@ def plan_granja(brain_api, granja, ahora=None, dias=DIAS_PROYECCION):
                         nivel = min(nivel + e["kilos"], cap)
             proyeccion.append({"fecha": momento.date().isoformat(), "kg": round(nivel, 1)})
         dias_vacio = kg / por_silo_dia if por_silo_dia else None
-        # Fecha en que se vacía al ritmo actual, contando las entregas programadas.
+        # Date it empties at the current pace, counting scheduled deliveries.
         fecha_vacio = None
         if por_silo_dia:
             if futuras:
@@ -101,7 +101,7 @@ def plan_granja(brain_api, granja, ahora=None, dias=DIAS_PROYECCION):
         sugerencia = None
         if por_silo_dia and not futuras and dias_vacio is not None and dias_vacio <= UMBRAL_DIAS + MARGEN_DIAS:
             pedir_antes = ahora + timedelta(days=max(dias_vacio - MARGEN_DIAS, 0))
-            # Cabe lo libre que habrá ese día (se ha consumido algo hasta entonces).
+            # It fits whatever will be free that day (some has been consumed by then).
             cabe = cap - max(kg - por_silo_dia * max(dias_vacio - MARGEN_DIAS, 0), 0)
             kilos = stock.redondear_kilos(cabe)
             if kilos >= 500:
@@ -134,7 +134,7 @@ def plan_todas(brain_api, ahora=None):
     for farm in farms:
         try:
             plan = plan_granja(brain_api, farm["Granja"], ahora)
-        except Exception as exc:  # una granja que falla no tumba el resto
+        except Exception as exc:  # a failing farm does not take down the rest
             plan = {"granja": farm["Granja"], "error": str(exc), "silos": []}
         if plan:
             plan["nombre"] = farm.get("Nombre")

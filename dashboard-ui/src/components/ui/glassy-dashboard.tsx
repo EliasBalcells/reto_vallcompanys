@@ -17,8 +17,8 @@ import "@fontsource-variable/manrope";
 
 import { Buscador, FocoContext, FocoGranja, GranjaLink, Recomendaciones, asistenteStyles, filtrarPorGranja, type Resultado } from "./asistente";
 
-/** Panel de Vall Companys con cuatro vistas y datos reales del backend (pedidos, granjas y recordatorios).
- * Estilo «glassy dashboard» del prompt de docs/dashboardstyle.md. Todo el cálculo ocurre en el navegador. */
+/** Vall Companys panel with five views and real backend data (orders, farms, reminders, silos, alerts).
+ * «Glassy dashboard» style from the prompt in docs/dashboardstyle.md. All computing happens in the browser. */
 
 export type Pedido = {
   pedido_id: number;
@@ -846,7 +846,7 @@ function Dock({ active, side = false, top = false, select }: {
 }
 
 
-/* ---------- Estilo sobrio: superficies lisas, sin cristal ni efectos ---------- */
+/* ---------- Sober style: flat surfaces, no glass or effects ---------- */
 const sobrioStyles = `
 .gd-app.gd-sobrio {
   --gd-ink: #1f2328; --gd-muted: #5f6670; --gd-line: #e2e0db; --gd-grid: #e7e5e0; --gd-rim: #e2e0db;
@@ -1087,7 +1087,7 @@ function buildModel(data: DashboardData, days: number, now: Date): Model {
   };
 }
 
-/* ---------- Cola de trabajo: recordatorios, pedidos recientes y avisos ---------- */
+/* ---------- Work queue: reminders, recent orders and alerts ---------- */
 
 const workStatuses = ["Cambio de etapa", "Recordatorios", "Pedidos recientes", "Avisos", "Programados", "Sanidad"] as const;
 type WorkStatus = typeof workStatuses[number];
@@ -1188,7 +1188,7 @@ const statusStyle: Record<WorkStatus, { icon: ReactNode; tone: "teal" | "coral" 
   "Sanidad": { icon: <HeartPulse />, tone: "coral" },
 };
 
-/* ---------- Gráficos adaptados del componente original ---------- */
+/* ---------- Charts adapted from the original component ---------- */
 
 function LineChart({ labels, a, b, nameA, nameB, title }: {
   labels: string[]; a: number[]; b: number[]; nameA: string; nameB: string; title: string;
@@ -1328,9 +1328,9 @@ const badgeTone = (tone: "teal" | "coral" | "ochre" | "ink"): "teal" | "coral" |
 
 const NO_ORDERS = "Aún no hay pedidos en este periodo. El panel muestra los que crea el agente desde que existe.";
 
-/** Texto comparable: minúsculas y sin acentos («Lérida» encuentra «Lleida» si se escribe sin tilde). */
+/** Comparable text: lowercase and no accents (so «Lerida» finds «Lleida»). */
 const plano = (texto: unknown) => String(texto ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-/** true si todas las palabras buscadas aparecen en alguno de los textos. */
+/** true if every searched word appears in one of the texts. */
 function coincide(query: string, ...textos: unknown[]) {
   const palabras = plano(query).split(/\s+/).filter(Boolean);
   if (!palabras.length) return true;
@@ -1420,7 +1420,7 @@ function FarmTable({ granjas }: { granjas: Granja[] }) {
 }
 
 
-/* ---------- Informe del día, alertas y estado de cada granja ---------- */
+/* ---------- Daily report, alerts and each farm's status ---------- */
 
 const pctFmt = (valor: number) => `${valor.toLocaleString("es-ES", { maximumFractionDigits: 1 })} %`;
 const nivelLabel: Record<string, string> = { critico: "Crítico", revisar: "Revisar", puede_avanzar: "Puede avanzar", bloqueada: "Sin lote", al_dia: "Al día" };
@@ -1442,7 +1442,7 @@ function alertasDe(data: DashboardData): Alerta[] {
   });
   (data.recomendaciones ?? []).filter(h => h.nivel === "critico").forEach(h =>
     alertas.push({ id: `r-${h.granja}`, tone: "coral", texto: `${h.nombre}: ${h.motivos[0] ?? "crítico"}` }));
-  // Silos: una sola alerta con el total, el detalle está en la vista «Silos».
+  // Silos: a single alert with the total, the detail is in the «Silos» view.
   const criticos = (data.silos ?? []).flatMap(g => g.silos.filter(x => x.estado === "critico").map(() => g.nombre));
   if (criticos.length) {
     const granjasCrit = [...new Set(criticos)];
@@ -1476,7 +1476,7 @@ function TiempoCelda({ t }: { t?: TiempoGranja }) {
   })}</span>;
 }
 
-/** Quién ha fichado entrada en el fichador maestro (réplica simulada de Tempo). */
+/** Who has clocked in on the master terminal (simulated Tempo replica). */
 function Personal({ gente }: { gente: Presente[] }) {
   if (gente.length === 0) return <small>Nadie fichado</small>;
   return <span className="gd-personal">
@@ -1525,14 +1525,14 @@ function EstadoGranjas({ data }: { data: DashboardData }) {
 }
 
 
-/* ---------- Silos: nivel, previsión y espacio libre ---------- */
+/* ---------- Silos: level, forecast and free room ---------- */
 
 const fechaCorta = (iso: string) => { const d = parseDate(iso.length === 10 ? `${iso}T12:00:00` : iso.replace(" ", "T")); return d ? dayFmt.format(d) : iso; };
 const estadoSilo: Record<string, { label: string; tone: "teal" | "coral" | "ink" }> = {
   ok: { label: "Bien", tone: "teal" }, revisar: { label: "Revisar", tone: "ink" }, critico: { label: "Crítico", tone: "coral" },
 };
 
-/** «hoy (28 nov)», «mañana (29 nov)» o «en 6 días (4 dic)», según la fecha de vaciado. */
+/** «hoy (28 nov)», «mañana (29 nov)» or «en 6 días (4 dic)», from the emptying date. */
 function cuandoSeVacia(x: PlanSilo, now: Date) {
   if (!x.fecha_vacio) return x.dias_hasta_vacio == null ? "" : `en ${Math.round(x.dias_hasta_vacio)} días`;
   const fecha = parseDate(`${x.fecha_vacio}T12:00:00`);
@@ -1853,7 +1853,7 @@ function GlassyDashboard({
   useEffect(() => setTheme(initialTheme), [initialTheme]);
   const [modal, setModal] = useState<Modal>(null);
   const [readNotices, setReadNotices] = useState(false);
-  // Granja elegida en el buscador o en una recomendación: todas las vistas se filtran a ella.
+  // Farm chosen in the search or in a recommendation: every view is filtered to it.
   const [foco, setFoco] = useState<string | null>(null);
   const full = data;
   data = foco ? filtrarPorGranja(full, foco) : full;

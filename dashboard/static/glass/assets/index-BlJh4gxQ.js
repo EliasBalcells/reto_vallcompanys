@@ -53,7 +53,7 @@ Error generating stack: `+e.message+`
   .gd-recos-lista li { grid-template-columns: minmax(0, 1fr) auto; }
   .gd-recos-lista li > .gd-status { grid-column: 1 / -1; }
   .gd-buscador-campo kbd { display: none; }
-  /* Navegación en el móvil: nombres cortos en una fila que se desliza, sin solaparse. */
+  /* Phone navigation: short names in a scrollable row, no overlap. */
   .gd-sobrio .gd-dock-top { grid-column: 1 / -1; justify-self: stretch; }
   .gd-sobrio .gd-dock-top a { inline-size: auto; min-inline-size: 0; flex: none; white-space: nowrap; padding: 0 10px; }
   .gd-sobrio .gd-dock-top .gd-dock-text { display: none; }

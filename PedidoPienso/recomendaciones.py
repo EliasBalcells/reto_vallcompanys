@@ -1,20 +1,20 @@
-"""Recomendaciones y alertas: qué granja necesita qué hoy.
+"""Recommendations and alerts: which farm needs what today.
 
-Junta datos reales de Brain (lotes, programa, silos), el libro sanitario y el
-tiempo con el stock simulado (PedidoPienso/stock.py). Es el código quien decide
-el nivel de cada granja; el LLM solo interpreta la pregunta. Nunca crea nada:
-solo sugiere un pedido (ya validado) y el usuario decide si lo pide.
+Joins real Brain data (lots, program, silos), the health book and the weather
+with the simulated stock (PedidoPienso/stock.py). The code decides each farm's
+level; the LLM only interprets the question. It never creates anything: it only
+suggests an (already validated) order and the user decides whether to place it.
 
-Dos consultas distintas sobre los mismos hallazgos:
-  alertas         qué pasa en cada granja (nivel y motivo), sin decir qué hacer
-  recomendaciones qué hacer ahora, en orden, con el pedido sugerido
+Two different queries over the same findings:
+  alerts           what is going on in each farm (level and reason), no advice
+  recommendations  what to do now, in order, with the suggested order
 
-Niveles, de más a menos urgente:
-  critico        stock para pocos días o bajas por encima de lo normal
-  revisar        stock que conviene reponer pronto o incidencia sanitaria abierta
-  puede_avanzar  la etapa actual ya está completa y toca el pienso siguiente
-  bloqueada      sin lote activo: no se puede pedir
-  al_dia         nada que hacer
+Levels, most to least urgent:
+  critico        stock for a few days or deaths above normal
+  revisar        stock to refill soon or an open health incident
+  puede_avanzar  the current stage is complete and the next feed is due
+  bloqueada      no active lot: cannot order
+  al_dia         nothing to do
 """
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -25,7 +25,7 @@ CRITICO, REVISAR, AVANZAR, BLOQUEADA, AL_DIA = "critico", "revisar", "puede_avan
 ORDEN = {CRITICO: 0, REVISAR: 1, AVANZAR: 2, BLOQUEADA: 3, AL_DIA: 4}
 ETIQUETA = {CRITICO: "crítico", REVISAR: "revisar", AVANZAR: "puede avanzar", BLOQUEADA: "bloqueada", AL_DIA: "al día"}
 
-DIAS_CRITICO = 3  # el pienso tarda en llegar: con menos de esto ya es tarde
+DIAS_CRITICO = 3  # feed takes time to arrive: below this it is already late
 DIAS_PRONTO = 6
 
 
@@ -53,7 +53,7 @@ def _datos_granja(brain_api, farm, ahora):
 
 
 def reunir(brain_api, ahora=None, log=None):
-    """Una ficha por granja vigente con todo lo necesario para analizarla."""
+    """One record per valid farm with everything needed to analyse it."""
     ahora = ahora or datetime.now()
     farms = [f for f in brain_api["get_farms"]().get("farms") or [] if f.get("Vigente") is not False]
     with ThreadPoolExecutor(max_workers=min(len(farms), 6) or 1) as pool:
@@ -62,17 +62,17 @@ def reunir(brain_api, ahora=None, log=None):
         tiempo.precargar([f["localidad"] for f in fichas])
         for ficha in fichas:
             ficha["tiempo"] = tiempo.alertas_granja(ficha["localidad"], 2) or []
-    except Exception as exc:  # sin red el resto de avisos sigue valiendo
+    except Exception as exc:  # without network the rest of the alerts still hold
         if log:
             log("recomendaciones: tiempo no disponible: %s", exc)
     return fichas
 
 
 def _motivos(d):
-    """[(nivel, motivo, acción, razón)] de una granja.
+    """[(level, reason, action, why)] of a farm.
 
-    La acción es None si es un pedido (lo calcula ``proponer``); la razón explica
-    la acción en la recomendación («…, porque solo queda stock para 3 días»).
+    The action is None for an order (computed by ``proponer``); the why explains
+    the action in the recommendation («…, porque solo queda stock para 3 días»).
     """
     cons, st = d["consumo"], d["stock"]
     if not cons:
@@ -97,17 +97,17 @@ def _motivos(d):
 
 
 def analizar(fichas, proponer=None):
-    """Hallazgo por granja, de más a menos urgente.
+    """One finding per farm, most to least urgent.
 
-    ``proponer(ficha)`` devuelve un pedido sugerido ya validado (o None); solo se
-    pide para granjas con el stock bajo.
+    ``proponer(ficha)`` returns an already validated suggested order (or None); it
+    is only asked for farms with low stock.
     """
     hallazgos = []
     for d in fichas:
         motivos = sorted(_motivos(d), key=lambda m: ORDEN[m[0]])
         nivel = motivos[0][0] if motivos else AL_DIA
         pedido = proponer(d) if proponer and any(t.startswith("stock") for _, t, _, _ in motivos) else None
-        pasos = []  # [{"accion", "razon"}] en orden de urgencia
+        pasos = []  # [{"accion", "razon"}] in order of urgency
         for _, texto, accion, razon in motivos:
             if texto.startswith("stock"):
                 accion = (f"pide {_kg(pedido['kilos'])} kg de {pedido['pienso']} al silo {pedido['silo']}"
@@ -147,12 +147,12 @@ def _frase(texto):
 
 
 def avisos(hallazgos):
-    """«¿Qué alertas hay?»: solo el estado de cada granja, de más a menos urgente."""
+    """«¿Qué alertas hay?»: only each farm's status, most to least urgent."""
     por_nivel = {n: [h["nombre"] for h in hallazgos if h["nivel"] == n] for n in ORDEN}
     if not any(por_nivel[n] for n in (CRITICO, REVISAR, AVANZAR, BLOQUEADA)):
         return "Sin alertas: todas las granjas están al día.", "Sin alertas."
     texto = " ".join(f"{_ESTADO[n]}: {_lista(nombres)}." for n, nombres in por_nivel.items() if nombres)
-    # En voz, las que están al día solo se cuentan.
+    # By voice, the up-to-date ones are only counted.
     voz = " ".join(f"{_ESTADO[n]}: {_lista(nombres)}." for n, nombres in por_nivel.items() if nombres and n != AL_DIA)
     if por_nivel[AL_DIA]:
         voz += f" {len(por_nivel[AL_DIA])} al día."
@@ -169,7 +169,7 @@ def _descripcion(h, motivo):
 
 
 def aviso_granja(h):
-    """«¿Qué alerta hay en X?»: el estado y después la descripción de cada alerta."""
+    """«¿Qué alerta hay en X?»: the status, then each alert's description."""
     estado = ETIQUETA[h["nivel"]]
     if not h["motivos"]:
         return f"{h['nombre']}: al día. Sin alertas.", f"{h['nombre']}: al día, sin alertas."
@@ -182,7 +182,7 @@ def aviso_granja(h):
 
 # --------------------------------------------------------- recomendaciones
 def recomendaciones(hallazgos, maximo=3):
-    """«¿Qué me recomiendas?»: qué hacer ahora, por orden de urgencia, y por qué."""
+    """«¿Qué me recomiendas?»: what to do now, by urgency, and why."""
     con_accion = [h for h in hallazgos if h["pasos"]]
     if not con_accion:
         return "Nada que hacer hoy: todas las granjas están al día.", "Nada que hacer hoy."
@@ -195,7 +195,7 @@ def recomendaciones(hallazgos, maximo=3):
 
 
 def recomendacion_granja(h):
-    """Qué hacer en una granja, cada acción con su porqué."""
+    """What to do on one farm, each action with its why."""
     if not h["pasos"]:
         return f"{h['nombre']}: nada que hacer, está al día.", f"{h['nombre']}: nada que hacer."
     texto = f"{h['nombre']}: " + " ".join(f"{p['accion']}, porque {p['razon']}." for p in h["pasos"])

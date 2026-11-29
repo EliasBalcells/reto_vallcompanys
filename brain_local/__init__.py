@@ -1,15 +1,15 @@
-"""Copia local de los datos de Brain (granjas, lotes, silos, programas y piensos).
+"""Local copy of Brain's data (farms, lots, silos, programs and feeds).
 
-Sale de un volcado de solo lectura de la API de Brain (brain_local/dump/, 28/11/2026
-17:54, device raton13). Sirve para:
+Comes from a read-only dump of Brain's API (brain_local/dump/, 2026-11-28 17:54,
+device raton13). It is used to:
 
-- construir funcionalidades nuevas con tablas propias junto a los datos de Brain
-  (el comunicado oficial permite bases de datos locales con datos inventados);
-- probar sin conexión: `api()` devuelve los mismos helpers de lectura que
-  `build_pedido_pienso_brain_api()` de app.py, con la misma forma de respuesta.
+- build new features with their own tables next to Brain's data
+  (the official notice allows local databases with invented data);
+- test offline: `api()` returns the same read helpers as
+  `build_pedido_pienso_brain_api()` in app.py, with the same reply shape.
 
-No sustituye a Brain en el reto: los pedidos y recordatorios reales se crean siempre
-en Brain. Los datos son una foto fija: `Real` del programa no se actualiza.
+It does not replace Brain in the challenge: real orders and reminders are always
+created in Brain. The data is a snapshot: the program's `Real` is not updated.
 
     from brain_local import db
     db.construir()                       # (re)crea brain_local/brain_local.sqlite3

@@ -1,9 +1,9 @@
-"""Libro sanitario por voz: incidencias, bajas y orientación sobre enfermedades del porcino.
+"""Voice health book: incidents, deaths and guidance on swine diseases.
 
-Funcionalidad adicional (comunicado oficial: «una base de dades local amb dades
-inventades… sobre malalties del porcí»). Las tablas viven en la base local de
-brain_local (brain_local/brain_local.sqlite3). El catálogo de enfermedades es
-ORIENTATIVO y simplificado: las respuestas siempre remiten al veterinario.
+Extra feature (official notice: «una base de dades local amb dades inventades…
+sobre malalties del porcí»). Tables live in the local brain_local database
+(brain_local/brain_local.sqlite3). The disease catalogue is INDICATIVE and
+simplified: answers always refer to the vet.
 """
 import re
 from datetime import date, datetime, timedelta
@@ -13,7 +13,7 @@ from PedidoPienso.matching import normalize
 
 AVISO = "Orientativo: confírmalo con el veterinario."
 
-# Síntoma -> patrones sobre el texto normalizado (sin acentos, números en cifra).
+# Symptom -> patterns over the normalised text (no accents, numbers as digits).
 SINTOMAS = {
     "tos": r"\btos(en|e|iendo)?\b",
     "fiebre": r"\b(fiebre|calentura|caliente[s]?|temperatura)\b",
@@ -41,7 +41,7 @@ NOMBRE_SINTOMA = {
     "adelgazamiento": "adelgazamiento", "picor": "picor", "muertes": "muertes", "orejas_azules": "orejas azuladas",
 }
 
-# Catálogo inventado y simplificado, solo para orientar. Nunca es un diagnóstico.
+# Invented, simplified catalogue, only to guide. It is never a diagnosis.
 ENFERMEDADES = [
     {"id": "gripe", "nombre": "gripe porcina", "sintomas": {"tos", "fiebre", "estornudos", "apatia", "no_come"},
      "accion": "Aísla los afectados, mejora la ventilación y avisa al veterinario.", "grave": False},
@@ -68,7 +68,7 @@ ENFERMEDADES = [
      "accion": "Separa los que cojean y avisa al veterinario.", "grave": False},
 ]
 
-# Umbrales orientativos de mortalidad registrada (porcentaje sobre los animales del lote).
+# Indicative thresholds of recorded mortality (percentage of the lot's animals).
 UMBRAL_LOTE = 3.0
 UMBRAL_SEMANA = 1.0
 
@@ -99,18 +99,18 @@ def detectar_sintomas(texto):
 
 
 def posibles_enfermedades(sintomas, maximo=2):
-    """Enfermedades del catálogo ordenadas por coincidencia. Solo orientativo."""
+    """Catalogue diseases ordered by match. Indicative only."""
     vistos = set(sintomas)
     puntuadas = []
     for e in ENFERMEDADES:
         comunes = vistos & e["sintomas"]
         if not comunes:
             continue
-        # Cuántos síntomas coinciden, y qué parte del cuadro de la enfermedad cubren.
+        # How many symptoms match, and what part of the disease's picture they cover.
         puntuadas.append((len(comunes) + len(comunes) / len(e["sintomas"]), e))
     puntuadas.sort(key=lambda par: par[0], reverse=True)
     elegidas = [e for _, e in puntuadas[:maximo]]
-    # La peste porcina africana se avisa siempre que el cuadro encaje, aunque no sea la primera.
+    # African swine fever is always flagged when the picture fits, even if not first.
     ppa = next(e for e in ENFERMEDADES if e["id"] == "ppa")
     if ppa not in elegidas and len(vistos & {"fiebre", "manchas_piel", "sangre", "muertes"}) >= 3:
         elegidas.insert(0, ppa)
@@ -162,7 +162,7 @@ def registrar_bajas(granja, lote, cantidad, causa=""):
 
 
 def bajas_lote(granja, lote, desde=None):
-    """Bajas registradas del lote (opcionalmente desde una fecha YYYY-MM-DD)."""
+    """Deaths recorded for the lot (optionally since a YYYY-MM-DD date)."""
     conn = _conn()
     try:
         sql, args = "SELECT COALESCE(SUM(cantidad), 0) FROM bajas WHERE granja = ? AND lote = ?", [granja, lote]
@@ -187,7 +187,7 @@ def incidencias_abiertas(granja=None):
 
 
 def resumen_bajas(granja, lote, animales):
-    """(total lote, % lote, últimos 7 días, % semana, alerta)."""
+    """(lot total, lot %, last 7 days, week %, alert)."""
     total = bajas_lote(granja, lote)
     semana = bajas_lote(granja, lote, (date.today() - timedelta(days=7)).isoformat())
     pct = 100.0 * total / animales if animales else 0.0

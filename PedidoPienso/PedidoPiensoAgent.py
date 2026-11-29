@@ -1,615 +1,42 @@
+"""PedidoPienso agent: state machine, validation of the order rules and the LLM contract.
+
+The optional features live in the *_flow mixins; phrase, number, date and rule helpers
+in intenciones, numeros, fechas and reglas (re-exported here for existing callers).
+"""
 import copy
-import math
 import re
-from datetime import datetime, timedelta
 
-try:
-    from zoneinfo import ZoneInfo
-except ImportError:  # Python 3.8
-    ZoneInfo = None
-
-from PedidoPienso import mensajes, presencia
-from PedidoPienso import consumo, programados, recomendaciones, sanidad, stock, tiempo
+from PedidoPienso import programados, stock
+from PedidoPienso.fechas import _cuando, _es_fecha_laborable, fecha_entrega
+from PedidoPienso.intenciones import (
+    INFO_MENSAJE_RE, MENSAJE_RE, MSG_BRAIN_CAIDO, pide_avisos, pide_fichaje, pide_mensaje, pide_parte,
+    pide_presentes, pide_recomendaciones, quiere_salir,
+)
 from PedidoPienso.matching import match_granja, match_pienso, match_silo, normalize
+from PedidoPienso.numeros import (
+    _TOLERANCIA_KG, _entero, _es_numero, _fmt_kg, _kilos_salida, _mayor, _menor, _numero, _parse_kilos, _texto,
+    kilos_hablados,
+)
+from PedidoPienso.presencia_flow import PresenciaFlow
+from PedidoPienso.programados_flow import ProgramadosFlow
+from PedidoPienso.recomendaciones_flow import RecomendacionesFlow
+from PedidoPienso.reglas import (
+    KILOS_MAXIMO_PEDIDO, KILOS_MINIMO_PEDIDO, _SIN_CACHE, _aceptar, _circuito_pienso, _etapa_actual,
+    _etapa_siguiente, _fila_de_referencia, _limites_de_etapa, _lista_silos, _partir_granja, _rechazo,
+    _suma_grupos, _ultima_etapa, _unir_opciones,
+)
+from PedidoPienso.sanidad_flow import SanidadFlow
+from PedidoPienso.tiempo_flow import TiempoFlow
 from common.brain_cache import cached_brain_api
 
+# Public API other modules import from here (do not remove).
+__all__ = [
+    "PedidoPiensoAgent", "fecha_entrega", "kilos_hablados", "pide_avisos", "pide_fichaje", "pide_mensaje",
+    "pide_parte", "pide_presentes", "pide_recomendaciones", "quiere_salir",
+]
 
-# Salida siempre posible (regla 10), aunque el LLM no la detecte.
-EXIT_RE = re.compile(r"\b(salir|sal|salte|terminar|termina|adios|volver al selector)\b")
-# «cancelar» solo cierra el agente si es lo único que se dice (o «el pedido»/«todo»).
-# «cancela esa línea» o «cancela el pienso» son correcciones, no una salida.
-CANCEL_RE = re.compile(
-    r"^(quiero |quisiera |vamos a |puedes |mejor )?(cancelar|cancela|cancelalo|cancelamos)"
-    r"(\s+(el|este|todo|pedido|esto|lo|por|favor))*$"
-)
-# «no quiero salir» no es una salida.
-NO_SALIR_RE = re.compile(
-    r"\bno\s+(quiero|queria|voy a|vamos a|hace falta)\s+(salir|terminar|cancelar)\b"
-)
 
-MSG_BRAIN_CAIDO = "No he podido consultar los datos. Repite el último dato."
-
-
-_UNIDAD_TONELADA = re.compile(r"\b(toneladas?|tn|tm|t)\b")
-_UNIDAD_KILO = re.compile(r"\b(kilos?|kilogramos?|kg|kgs)\b")
-
-
-def kilos_hablados(valor):
-    """Kilos a partir de lo que dice el usuario, o None si no se entiende.
-
-    «6000», «6.000», «seis mil», «5 toneladas», «5,5 t», «8 tn»,
-    «dos toneladas y media», «media tonelada», «tonelada y media».
-    Red de seguridad por si el LLM no convierte las unidades.
-    """
-    if isinstance(valor, (int, float)) and not isinstance(valor, bool):
-        return valor
-    texto = _texto(valor).lower()
-    if not texto:
-        return None
-    # normalize() quita la puntuación: antes se resuelven los separadores.
-    # «6.000» es punto de millares; «5,5» o «5.5» es decimal.
-    texto = re.sub(r"(\d)\.(\d{3})\b", r"\1\2", texto)
-    texto = re.sub(r"(\d)[.,](\d)", r"\1xdecx\2", texto)
-    t = normalize(texto).replace("xdecx", ".")
-    factor = 1000 if _UNIDAD_TONELADA.search(t) else 1
-    t = _UNIDAD_TONELADA.sub(" ", _UNIDAD_KILO.sub(" ", t))
-    media = bool(re.search(r"\by media\b", t))
-    t = re.sub(r"\by media\b", " ", t)
-    if re.fullmatch(r"\s*(una?\s+)?media\s*", t):
-        return 500 if factor == 1000 else None
-    if factor == 1000 and not t.strip():
-        return 1500 if media else 1000  # «tonelada y media», «tonelada»
-    t = re.sub(r"\buna?\b", "1", t)
-    t = re.sub(r"\s+", " ", t).strip()
-    m = re.fullmatch(r"(\d+(?:\.\d+)?)(?: (mil))?", t)
-    if not m:
-        return None
-    numero = float(m.group(1))
-    if m.group(2):
-        numero *= 1000
-    if media:
-        numero += 0.5
-    kilos = numero * factor
-    return int(kilos) if float(kilos).is_integer() else kilos
-
-
-# Peticiones claras del parte del día. Red de seguridad por si el LLM las toma por un saludo.
-PARTE_RE = re.compile(
-    r"\b(como esta todo|como va todo|como van las granjas|como estan las granjas|dame el parte|"
-    r"el parte( del dia)?|alguna novedad|que novedades|novedades del dia|resumen del dia|"
-    r"(hazme|haz|dame|quiero|prepara(me)?) (un |el )?informe|informe (de|del) (las |la |los )?(granjas?|dia|hoy))\b"
-)
-
-
-def pide_parte(texto):
-    return bool(PARTE_RE.search(normalize(texto)))
-
-
-# Peticiones claras de alertas («avisos» también) o de recomendaciones. Misma red de seguridad que el parte.
-RECOMENDACIONES_RE = re.compile(
-    r"\b(que me recomiendas|que recomiendas|recomendacion(es)?|recomiendame|que deberia pedir|que debo pedir|"
-    r"que tengo que pedir|que hay que pedir|que toca pedir|que pido hoy|que hago hoy|que toca hoy|prioridades)\b"
-)
-AVISOS_RE = re.compile(r"\b(avisos?|alertas?|alguna alerta|que es urgente)\b")
-
-
-def pide_recomendaciones(texto):
-    return bool(RECOMENDACIONES_RE.search(normalize(texto)))
-
-
-def pide_avisos(texto):
-    return bool(AVISOS_RE.search(normalize(texto)))
-
-
-# Quién está en la granja (fichajes de Tempo). Red de seguridad como la del informe.
-PRESENTES_RE = re.compile(
-    r"\b(quien|quienes) (esta|estan|hay|ha fichado|han fichado)\b|"
-    r"\b(cuanta gente|cuantas personas|cuantos trabajadores) (hay|estan)\b|"
-    r"\b(personal|gente|trabajadores) (presente|presentes|en la granja|en las granjas|fichado)\b|"
-    r"\b(ha|han) fichado\b|\bpresentes\b"
-)
-
-
-def pide_presentes(texto):
-    return bool(PRESENTES_RE.search(normalize(texto)))
-
-
-# Mensajes a otros trabajadores. Sin «avísame»/«mándame» (eso son recordatorios o pedidos).
-MENSAJE_RE = re.compile(
-    r"\b(dile|digale|decirle|diselo)\b|"
-    r"\b(avisa|avisale|comunica|comunicale)\s+(a|al)\b|"
-    r"\b(manda|mandale|envia|enviale|deja|dejale)\b.*\bmensaje\b"
-)
-INFO_MENSAJE_RE = re.compile(
-    r"\bha (recibido|leido|visto|llegado)\b.*\bmensaje\b|\bque mensajes\b|\bmensajes (enviados|pendientes)\b|"
-    r"\b(le|les) ha llegado\b"
-)
-
-
-def pide_mensaje(texto):
-    t = normalize(texto)
-    return bool(MENSAJE_RE.search(t) or INFO_MENSAJE_RE.search(t))
-
-
-# Fichar por voz y preguntar dónde estoy.
-FICHAJE_RE = re.compile(
-    r"\bficha(me|r)?\b.*\b(entrada|salida)\b|\b(he llegado|acabo de llegar|estoy llegando) (a|al)\b|"
-    r"\b(me voy|salgo|me marcho) de\b|\b(donde estoy|en que granja estoy|donde me ubicas)\b"
-)
-
-
-def pide_fichaje(texto):
-    return bool(FICHAJE_RE.search(normalize(texto)))
-
-
-def quiere_salir(texto):
-    """True si el texto del usuario pide salir del agente (regla 10)."""
-    t = normalize(texto)
-    if NO_SALIR_RE.search(t):
-        return False
-    return bool(EXIT_RE.search(t) or CANCEL_RE.match(t))
-
-
-_MESES = {
-    "enero": 1,
-    "febrero": 2,
-    "marzo": 3,
-    "abril": 4,
-    "mayo": 5,
-    "junio": 6,
-    "julio": 7,
-    "agosto": 8,
-    "septiembre": 9,
-    "setiembre": 9,
-    "octubre": 10,
-    "noviembre": 11,
-    "diciembre": 12,
-}
-
-
-def _momento_madrid(ahora):
-    """Hora de España. Un datetime ingenuo se interpreta como Madrid."""
-    zona = ZoneInfo("Europe/Madrid") if ZoneInfo is not None else None
-    if ahora is None:
-        if zona is None:
-            return datetime.now()
-        return datetime.now(zona)
-    if not isinstance(ahora, datetime):
-        raise TypeError("ahora tiene que ser datetime o None")
-    if ahora.tzinfo is None:
-        if zona is None:
-            return ahora
-        return ahora.replace(tzinfo=zona)
-    if zona is None:
-        return ahora.replace(tzinfo=None)
-    return ahora.astimezone(zona)
-
-
-def _antes_del_corte(momento):
-    """True antes de las 13:00. Las 13:00 en punto ya es a partir del corte."""
-    return (momento.hour, momento.minute, momento.second, momento.microsecond) < (13, 0, 0, 0)
-
-
-def _siguiente_laborable(fecha):
-    """Sábado o domingo pasan al lunes. Un laborable se queda igual."""
-    while fecha.weekday() >= 5:
-        fecha += timedelta(days=1)
-    return fecha
-
-
-def _entrega_automatica(momento):
-    """Día de entrega cuando el usuario no indica fecha.
-
-    Antes de las 13:00, el día siguiente; a partir de las 13:00, el otro.
-    Si cae en fin de semana, el lunes. El viernes es la excepción: lunes
-    antes del corte y martes a partir del corte.
-    """
-    hoy = momento.date()
-    if hoy.weekday() == 4:
-        return hoy + timedelta(days=3 if _antes_del_corte(momento) else 4)
-    salto = 1 if _antes_del_corte(momento) else 2
-    return _siguiente_laborable(hoy + timedelta(days=salto))
-
-
-def _ajustar_finde_usuario(fecha, momento):
-    """Una fecha pedida en sábado o domingo se mueve según la hora del pedido."""
-    if fecha.weekday() < 5:
-        return fecha
-    dias_hasta_lunes = 2 if fecha.weekday() == 5 else 1
-    lunes = fecha + timedelta(days=dias_hasta_lunes)
-    if _antes_del_corte(momento):
-        return lunes
-    return lunes + timedelta(days=1)
-
-
-def _fecha_de_partes(anio, mes, dia):
-    try:
-        return datetime(int(anio), int(mes), int(dia)).date()
-    except (TypeError, ValueError):
-        return None
-
-
-def _dia_del_mes(dia, momento):
-    """Día N del mes en curso, o la siguiente vez que ese día existe."""
-    if not 1 <= dia <= 31:
-        return None
-    hoy = momento.date()
-    anio, mes = hoy.year, hoy.month
-    for _ in range(48):
-        candidata = _fecha_de_partes(anio, mes, dia)
-        if candidata is not None and candidata >= hoy:
-            return candidata
-        mes += 1
-        if mes > 12:
-            mes = 1
-            anio += 1
-    return None
-
-
-def _buscar_fecha(texto, momento):
-    """Primera fecha reconocible del texto, ya ajustada si cae en fin de semana."""
-    encontrados = []
-
-    def anotar(inicio, fin, fecha):
-        if fecha is None:
-            return
-        encontrados.append((inicio, inicio - fin, _ajustar_finde_usuario(fecha, momento)))
-
-    for match in re.finditer(r"\b(\d{4})-(\d{2})-(\d{2})\b", texto):
-        anotar(match.start(), match.end(), _fecha_de_partes(match.group(1), match.group(2), match.group(3)))
-    for match in re.finditer(r"\b(\d{8})\b", texto):
-        bruto = match.group(1)
-        anotar(match.start(), match.end(), _fecha_de_partes(bruto[:4], bruto[4:6], bruto[6:8]))
-    for match in re.finditer(r"\b(\d{1,2})-(\d{1,2})-(\d{4})\b", texto):
-        anotar(match.start(), match.end(), _fecha_de_partes(match.group(3), match.group(2), match.group(1)))
-    for match in re.finditer(r"\b(\d{1,2}) (\d{1,2}) (\d{4})\b", texto):
-        anotar(match.start(), match.end(), _fecha_de_partes(match.group(3), match.group(2), match.group(1)))
-    meses = "|".join(_MESES)
-    for match in re.finditer(rf"\b(\d{{1,2}}) de ({meses})(?: de (\d{{4}}))?\b", texto):
-        mes = _MESES[match.group(2)]
-        anio = int(match.group(3)) if match.group(3) else momento.year
-        fecha = _fecha_de_partes(anio, mes, match.group(1))
-        if fecha is not None and match.group(3) is None and fecha < momento.date():
-            fecha = _fecha_de_partes(anio + 1, mes, match.group(1))
-        anotar(match.start(), match.end(), fecha)
-    for match in re.finditer(r"\bdia (\d{1,2})\b", texto):
-        anotar(match.start(), match.end(), _dia_del_mes(int(match.group(1)), momento))
-    for match in re.finditer(r"\bpasado manana\b", texto):
-        anotar(match.start(), match.end(), momento.date() + timedelta(days=2))
-    for match in re.finditer(r"\bmanana\b", texto):
-        if texto[max(0, match.start() - 7):match.start()] == "pasado ":
-            continue
-        anotar(match.start(), match.end(), momento.date() + timedelta(days=1))
-    for match in re.finditer(r"\bhoy\b", texto):
-        anotar(match.start(), match.end(), momento.date())
-    if not encontrados:
-        return None
-    encontrados.sort()
-    return encontrados[0][2]
-
-
-def fecha_entrega(texto_usuario, ahora=None):
-    """Fecha de entrega YYYYMMDD según las reglas del reto, o None.
-
-    ``texto_usuario`` vacío calcula la entrega automática con la hora de
-    España y el corte de las 13:00. Si el texto trae una fecha (YYYYMMDD,
-    DD/MM/AAAA, «día 25», «mañana»…), se respeta si es laborable; sábado y
-    domingo pasan al lunes antes de las 13:00 y al martes a partir de esa
-    hora. ``ahora`` es un datetime inyectable; si es ingenuo, es hora de Madrid.
-    None si el texto no contiene una fecha reconocible.
-    """
-    try:
-        momento = _momento_madrid(ahora)
-        texto = normalize(texto_usuario)
-        if not texto:
-            return _entrega_automatica(momento).strftime("%Y%m%d")
-        fecha = _buscar_fecha(texto, momento)
-        if fecha is None:
-            return None
-        return fecha.strftime("%Y%m%d")
-    except Exception:
-        return None
-
-
-def _es_fecha_laborable(texto):
-    """True si es YYYYMMDD de un lunes a viernes que existe en el calendario."""
-    bruto = _texto(texto)
-    if not re.fullmatch(r"\d{8}", bruto):
-        return False
-    fecha = _fecha_de_partes(bruto[:4], bruto[4:6], bruto[6:8])
-    return fecha is not None and fecha.weekday() < 5
-
-
-# Límites inclusivos de la regla 8. Por encima de 27000 kg el pedido se parte
-# en varias entregas y cada una vuelve a pasar por estas reglas.
-KILOS_MINIMO_PEDIDO = 5000
-KILOS_MAXIMO_PEDIDO = 27000
-
-# Un límite calculado con flotantes (p. ej. Prevista * 1.4) no debe rechazarse
-# por un resto binario ínfimo. El ejemplo de la guía (25000, 25 %, 40 %) cae
-# en 18750 y 35000 exactos; la tolerancia cubre el resto de porcentajes.
-_TOLERANCIA_KG = 1e-6
-
-# Una granja por pedido. Se parten códigos escritos juntos («0001, 0002» o
-# «0001 y 0002»). No se parte por guion ni por barra: un código oficial no
-# lleva esos separadores en los ejemplos, y una barra podría ser parte del código.
-_SEPARADOR_GRANJAS = re.compile(r"\s*(?:,|;|\sy\s)\s*", re.IGNORECASE)
-
-
-def _rechazo(codigo, motivo, voz, campo=None, opciones=None, contexto=None, aclaracion=False):
-    """Resultado de negocio no válido. No crea el pedido ni cierra el agente."""
-    return {
-        "ok": False,
-        "codigo": codigo,
-        "motivo": motivo,
-        "voz": voz or motivo,
-        "campo": campo,
-        "opciones": list(opciones or []),
-        "aclaracion": aclaracion,
-        "pedido": None,
-        "contexto": contexto or {},
-    }
-
-
-def _aceptar(pedido, contexto):
-    return {
-        "ok": True,
-        "codigo": "ok",
-        "motivo": "",
-        "voz": "",
-        "campo": None,
-        "opciones": [],
-        "aclaracion": False,
-        "pedido": pedido,
-        "contexto": contexto or {},
-    }
-
-
-def _menor(valor, limite):
-    return valor < limite - _TOLERANCIA_KG
-
-
-def _mayor(valor, limite):
-    return valor > limite + _TOLERANCIA_KG
-
-
-def _suma_grupos(grupos):
-    total = 0.0
-    for grupo in grupos:
-        for linea in grupo["lineas"]:
-            total += linea["kilos"]
-    return total
-
-
-def _lista_silos(silos):
-    """['1'] -> 'en el silo 1'; ['1', '3'] -> 'en los silos 1 y 3'."""
-    if len(silos) == 1:
-        return f"en el silo {silos[0]}"
-    return f"en los silos {', '.join(silos[:-1])} y {silos[-1]}"
-
-
-_DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
-
-
-def _cuando(momento):
-    """«sáb 29/11 a las 08:00» para un pedido programado."""
-    return f"{_DIAS_SEMANA[momento.weekday()]} {momento:%d/%m} a las {momento:%H:%M}"
-
-
-def _fmt_kg(valor):
-    if abs(valor - round(valor)) < 0.05:
-        return str(int(round(valor)))
-    return f"{valor:.1f}".replace(".", ",")
-
-
-def _kilos_salida(valor):
-    redondeado = round(valor)
-    if abs(valor - redondeado) < 1e-9:
-        return int(redondeado)
-    return round(valor, 4)
-
-
-def _texto(valor):
-    if valor is None:
-        return ""
-    return str(valor).strip()
-
-
-def _es_numero(valor):
-    return isinstance(valor, (int, float)) and not isinstance(valor, bool)
-
-
-def _parse_kilos(valor):
-    """Convierte los kilos de una línea. None si no son un número finito."""
-    if isinstance(valor, bool) or valor is None:
-        return None
-    if isinstance(valor, (int, float)):
-        numero = float(valor)
-    elif isinstance(valor, str):
-        texto = valor.strip().replace(" ", "")
-        if not texto:
-            return None
-        # Una coma decimal («6000,5»). No se interpreta el punto de millares:
-        # «6.000» sería 6 kg y lo rechazará el mínimo, no un código inventado.
-        if texto.count(",") == 1 and "." not in texto:
-            texto = texto.replace(",", ".")
-        try:
-            numero = float(texto)
-        except ValueError:
-            return None
-    else:
-        return None
-    if not math.isfinite(numero):
-        return None
-    return numero
-
-
-def _entero(valor):
-    """Entero exacto, o None. «02» y 2 valen 2. Un bool no es un silo."""
-    if isinstance(valor, bool) or valor is None:
-        return None
-    if isinstance(valor, int):
-        return valor
-    if isinstance(valor, float):
-        if not math.isfinite(valor) or abs(valor - round(valor)) >= 1e-9:
-            return None
-        return int(round(valor))
-    texto = _texto(valor)
-    if not texto:
-        return None
-    signo = ""
-    if texto[0] in "+-":
-        signo, texto = texto[0], texto[1:]
-    if not texto.isdigit():
-        return None
-    return int(signo + texto)
-
-
-def _numero(valor):
-    """Número finito de un campo de programa (Prevista, Real, desvíos)."""
-    if isinstance(valor, bool) or valor is None:
-        return None
-    if isinstance(valor, (int, float)):
-        numero = float(valor)
-    elif isinstance(valor, str):
-        texto = valor.strip().replace(" ", "")
-        if texto.count(",") == 1 and "." not in texto:
-            texto = texto.replace(",", ".")
-        try:
-            numero = float(texto)
-        except ValueError:
-            return None
-    else:
-        return None
-    if not math.isfinite(numero):
-        return None
-    return numero
-
-
-def _partir_granja(valor):
-    if isinstance(valor, (list, tuple)):
-        codigos = []
-        for item in valor:
-            codigos.extend(_partir_granja(item))
-        return codigos
-    texto = _texto(valor)
-    if not texto:
-        return []
-    return [parte.strip() for parte in _SEPARADOR_GRANJAS.split(texto) if parte.strip()]
-
-
-def _unir_opciones(opciones, limite=8):
-    if len(opciones) <= limite:
-        return ", ".join(opciones)
-    return ", ".join(opciones[:limite]) + "…"
-
-
-def _circuito_pienso(ficha):
-    """Etapa null (o ausente) es MADRES. Cualquier etapa informada es ENGORDE."""
-    if ficha.get("Etapa") is None:
-        return "MADRES"
-    return "ENGORDE"
-
-
-def _limites_fila(fila):
-    """Mínimo y máximo de una fila ENGORDE.
-
-    mínimo = Prevista * (1 - DesvioInf / 100)
-    máximo = Prevista * (1 + Desvio / 100)
-    La división es real (`/`), no entera.
-    """
-    prevista = _numero(fila.get("Prevista"))
-    real = _numero(fila.get("Real"))
-    desvio_inf = _numero(fila.get("DesvioInf"))
-    desvio = _numero(fila.get("Desvio"))
-    if None in (prevista, real, desvio_inf, desvio):
-        return None
-    return {
-        "prevista": prevista,
-        "real": real,
-        "minimo": prevista * (1 - desvio_inf / 100.0),
-        "maximo": prevista * (1 + desvio / 100.0),
-    }
-
-
-def _fila_de_referencia(filas):
-    """Fila de la etapa de la que salen Prevista, Real y los desvíos.
-
-    Es la de mayor Real; si empatan, la primera. ``_limites_de_etapa`` y el
-    pendiente del mensaje informativo leen esta misma fila.
-    """
-    elegida = None
-    real_elegido = None
-    for fila in filas:
-        if not isinstance(fila, dict):
-            continue
-        limites = _limites_fila(fila)
-        if limites is None:
-            continue
-        if real_elegido is None or limites["real"] > real_elegido:
-            elegida = fila
-            real_elegido = limites["real"]
-    return elegida
-
-
-def _limites_de_etapa(filas):
-    """Límites de una etapa que puede traer varias filas.
-
-    Real es el máximo de las filas (cualquier consumo > 0 cuenta para saber
-    la etapa). Prevista y los desvíos salen de la fila que aporta ese Real.
-    Los kilos de todos los piensos de la etapa se suman aparte, al pedido.
-    """
-    fila = _fila_de_referencia(filas)
-    if fila is None:
-        return None
-    return _limites_fila(fila)
-
-
-# Marca de «no está en la caché del turno». None sería un valor válido.
-_SIN_CACHE = object()
-
-
-def _etapa_actual(por_etapa):
-    """La etapa actual es la más alta con Real > 0. Si todas están a 0, es la 1."""
-    candidatas = []
-    for etapa, filas in por_etapa.items():
-        for fila in filas:
-            if not isinstance(fila, dict):
-                continue
-            real = _numero(fila.get("Real"))
-            if real is not None and real > 0:
-                candidatas.append(etapa)
-                break
-    if not candidatas:
-        return 1
-    return max(candidatas)
-
-
-def _ultima_etapa(por_etapa):
-    """Última etapa de ENGORDE.
-
-    La guía prohíbe el pienso medicado en la última etapa y no dice cómo
-    reconocerla. Se toma el mayor número de Etapa presente en el programa:
-    es el cierre del circuito y no depende del orden de las filas.
-    """
-    if not por_etapa:
-        return None
-    return max(por_etapa)
-
-
-def _etapa_siguiente(por_etapa, actual):
-    """Etapa inmediatamente posterior en el programa.
-
-    No se salta a etapas más allá de esa, aunque los kilos de este pedido
-    cubrieran también el mínimo de la intermedia. «La siguiente» es una sola.
-    """
-    posteriores = sorted(etapa for etapa in por_etapa if etapa > actual)
-    if not posteriores:
-        return None
-    return posteriores[0]
-
-
-class PedidoPiensoAgent:
+class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, RecomendacionesFlow, PresenciaFlow):
     AGENT_NAME = "PedidoPienso"
     EXIT_STATES = {"PP_EXIT"}
     INFO_STATES = {
@@ -638,36 +65,11 @@ class PedidoPiensoAgent:
     ESTADOS_SANIDAD = {
         "PP_SANIDAD_INCIDENCIA", "PP_SANIDAD_BAJAS", "PP_SANIDAD_CERRAR", "PP_INFO_SANIDAD", "PP_INFO_CONSUMO",
     }
-    VALID_STATES = {
-        "PP_WAITING_REQUEST",
-        "PP_CAPTURE",
-        "PP_CONFIRM",
-        "PP_CREATE",
-        "PP_INFO_FARMS",
-        "PP_INFO_SILOS",
-        "PP_INFO_PROGRAM",
-        "PP_INFO_PEDIDO",
-        "PP_INFO_SIMULAR",
-        "PP_INFO_PROGRAMADOS",
-        "PP_CANCEL_PROGRAMADO",
-        "PP_SANIDAD_INCIDENCIA",
-        "PP_SANIDAD_BAJAS",
-        "PP_SANIDAD_CERRAR",
-        "PP_INFO_SANIDAD",
-        "PP_INFO_CONSUMO",
-        "PP_INFO_TIEMPO",
-        "PP_INFO_PARTE",
-        "PP_INFO_PRESENTES",
-        "PP_MENSAJE_ENVIAR",
-        "PP_INFO_MENSAJES",
-        "PP_FICHAR",
-        "PP_INFO_UBICACION",
-        "PP_INFO_AVISOS",
-        "PP_INFO_RECOMENDACIONES",
-        "PP_EXIT",
-    }
+    # States of the order flow itself; every info state is also valid.
+    ORDER_STATES = {"PP_WAITING_REQUEST", "PP_CAPTURE", "PP_CONFIRM", "PP_CREATE"}
+    VALID_STATES = ORDER_STATES | INFO_STATES | EXIT_STATES
 
-    # Lecturas a Brain que se cachean unos segundos y se precargan en segundo plano.
+    # Brain reads cached for a few seconds and prefetched in the background.
     LECTURAS_BRAIN = (
         "get_farms", "get_farm", "get_farm_lots", "get_farm_silos",
         "get_farm_program", "get_piensos",
@@ -684,13 +86,13 @@ class PedidoPiensoAgent:
         self.prevState = self.load_previous_state()
         self.chatGPTResponse = self.prevState
         self.delete_conversation_requested = False
-        # Programa, catálogo y listas ya pedidos en este turno. Un agente atiende
-        # un solo turno, así que la caché no se arrastra a la petición siguiente.
+        # Program, catalogue and lists already fetched this turn. An agent serves a single
+        # turn, so the cache is never carried over to the next request.
         self._consultas_turno = {}
         self._precalentar_brain()
 
     def _precalentar_brain(self):
-        """Pide a Brain, mientras el LLM piensa, lo que este turno va a necesitar."""
+        """Asks Brain, while the LLM thinks, for what this turn will need."""
         api = self.brain_api
         if not hasattr(api, "prefetch"):
             return
@@ -706,7 +108,7 @@ class PedidoPiensoAgent:
             pass
 
     def _precalentar_granja(self, codigo):
-        """Las cuatro consultas de una granja, en paralelo en vez de una tras otra."""
+        """The four queries of a farm, in parallel instead of one after another."""
         api = self.brain_api
         if codigo and hasattr(api, "prefetch"):
             for nombre in ("get_farm", "get_farm_lots", "get_farm_silos", "get_farm_program"):
@@ -716,7 +118,7 @@ class PedidoPiensoAgent:
         raise NotImplementedError("app.py debe orquestar el flujo del agente.")
 
     def end_conversation(self):
-        """Solicita a Brain que elimine el contexto al terminar esta respuesta."""
+        """Asks Brain to delete the context when this reply ends."""
         self.delete_conversation_requested = True
 
     def build_default_pedido(self):
@@ -758,22 +160,22 @@ class PedidoPiensoAgent:
             self.logger.info("PedidoPienso | " + msg, *args)
 
     # ------------------------------------------------------------------
-    # validateResponse: estructura + flujo de estados (Persona 1)
+    # validateResponse: structure + state flow
     # ------------------------------------------------------------------
     def validateResponse(self):
         self._info_granja = None
         self._nombres_granja = {}
         self._granja_por_fichaje = None
         self._validar_respuesta()
-        # Opcional 5: info de la granja delante de la respuesta, solo el turno
-        # en que la granja queda validada por primera vez.
+        # Optional 5: farm info before the reply, only on the turn where the farm
+        # is first validated.
         if self._info_granja and self.chatGPTResponse["ModelParms"].get("Estado") == "PP_CAPTURE":
             texto, voz = self._info_granja
             self.set_message(
                 f"{texto} {self.chatGPTResponse.get('Message_text', '')}".strip(),
                 f"{voz} {self.chatGPTResponse.get('Message_voice', '')}".strip(),
             )
-        # Granja deducida de los fichajes: se dice una vez, al empezar el pedido.
+        # Farm inferred from clock-ins: said once, when the order starts.
         ubic = self._granja_por_fichaje
         if ubic and self.chatGPTResponse["ModelParms"].get("Estado") in ("PP_CAPTURE", "PP_CONFIRM"):
             aviso = f"Granja: {self._nombre_granja(ubic['granja'])}, donde has fichado a las {self._hora(ubic['desde'])}."
@@ -788,7 +190,7 @@ class PedidoPiensoAgent:
 
         model_parms = respuesta.get("ModelParms")
         if not isinstance(model_parms, dict):
-            # Respuesta del LLM inservible: conservamos el estado anterior.
+            # Unusable LLM reply: keep the previous state.
             self.chatGPTResponse = copy.deepcopy(self.prevState)
             self.chatGPTResponse.setdefault("ModelParms", {})["Validado"] = "No"
             self.set_message("No te he entendido. ¿Puedes repetirlo?")
@@ -828,7 +230,7 @@ class PedidoPiensoAgent:
             "Message_voice": _texto(respuesta.get("Message_voice")),
         }
         parms = self.chatGPTResponse["ModelParms"]
-        # Última granja de la que se pidió la alerta: «¿qué me recomiendas?» se refiere a ella.
+        # Last farm asked about in an alert: "what do you recommend?" refers to it.
         if _texto(prev_parms.get("UltimaGranja")):
             parms["UltimaGranja"] = _texto(prev_parms.get("UltimaGranja"))
         self._programado = None
@@ -839,7 +241,7 @@ class PedidoPiensoAgent:
         if estado in self.INFO_STATES:
             parms["Programado"] = _texto(prev_parms.get("Programado"))
         else:
-            # Pedido programado: «créalo mañana a las 8» -> ModelParms.Programado.
+            # Scheduled order: "create it tomorrow at 8" -> ModelParms.Programado.
             programado = _texto(model_parms.get("Programado"))
             if programado:
                 momento, error = programados.interpretar(programado)
@@ -848,21 +250,21 @@ class PedidoPiensoAgent:
                 self._programado = momento
                 parms["Programado"] = momento.strftime(programados.FORMATO)
         if estado in self.INFO_STATES:
-            # Las consultas no tocan el pedido en curso. La granja por la que se
-            # pregunta llega en el Pedido del LLM y solo se usa para la consulta.
+            # Queries never touch the order in progress. The farm asked about comes in the
+            # LLM's Pedido and is only used for the query.
             consultado = next((p for p in parms["Pedido"] if isinstance(p, dict)), {})
             self._granja_consulta = _texto(consultado.get("Granja"))
-            # Simulación: el pedido hipotético solo vive en este turno; el pedido
-            # en curso se restaura intacto justo debajo.
+            # Simulation: the hypothetical order only lives this turn; the order in
+            # progress is restored untouched just below.
             self._simulacion = copy.deepcopy(consultado) if estado == "PP_INFO_SIMULAR" else None
-            # Fichaje por voz: entrada o salida.
+            # Voice clock-in: entry or exit.
             self._fichaje = model_parms.get("Fichaje") if isinstance(model_parms.get("Fichaje"), dict) else {}
-            # Mensajes a otros trabajadores: para quién, qué texto y por qué rol.
+            # Messages to other workers: who to, what text and which role.
             self._mensaje = model_parms.get("Mensaje") if isinstance(model_parms.get("Mensaje"), dict) else {}
-            # Libro sanitario: síntomas, afectados, bajas y causa que dicta el usuario.
+            # Health book: symptoms, affected animals, deaths and cause dictated by the user.
             self._sanidad = model_parms.get("Sanidad") if isinstance(model_parms.get("Sanidad"), dict) else {}
             parms["Pedido"] = copy.deepcopy(prev_parms.get("Pedido") or [])
-            # Al acabar la consulta se vuelve a donde estaba (p. ej. PP_CONFIRM).
+            # When the query ends we go back to where we were (e.g. PP_CONFIRM).
             self._estado_previo = (
                 prev_estado if prev_estado in ("PP_CAPTURE", "PP_CONFIRM") else "PP_WAITING_REQUEST",
                 _texto(prev_parms.get("Validado")) or "No",
@@ -873,9 +275,9 @@ class PedidoPiensoAgent:
                 self.set_message("¿Quieres hacer un pedido de pienso? Dime la granja.")
             return
 
-        # Confirmar un pedido partido: el LLM puede devolver solo la primera entrega
-        # (el prompt le pide un solo pedido). Quien confirma no cambia nada: se
-        # recupera la lista completa del estado previo.
+        # Confirming a split order: the LLM may return only the first delivery (the prompt
+        # asks for a single order). Confirming changes nothing: the full list is taken
+        # from the previous state.
         lista_previa = [p for p in (prev_parms.get("Pedido") or []) if isinstance(p, dict)]
         if (
             estado == "PP_CREATE"
@@ -885,21 +287,21 @@ class PedidoPiensoAgent:
         ):
             parms["Pedido"] = copy.deepcopy(lista_previa)
 
-        # Regla 1: una sola granja por pedido.
+        # Rule 1: one farm per order.
         pedidos = [p for p in parms["Pedido"] if isinstance(p, dict)]
         granjas = {_texto(p.get("Granja")) for p in pedidos if _texto(p.get("Granja"))}
         if len(granjas) > 1:
             parms["Pedido"] = copy.deepcopy(prev_parms.get("Pedido") or [])
             return self._capturar("Un pedido solo puede ser de una granja. ¿Para cuál lo hacemos?")
 
-        # Un pedido grande ya partido llega como lista. No nos quedamos solo con el primero.
+        # An already split big order arrives as a list. Do not keep only the first one.
         if len(pedidos) > 1:
             return self._flujo_varios(pedidos, estado, prev_estado, prev_parms, prev_pedido)
 
         pedido = self._normalizar_pedido(pedidos[0] if pedidos else self.build_default_pedido())
         parms["Pedido"] = [pedido]
 
-        # Sin granja dicha: la granja en la que ha fichado quien lleva el reloj (Tempo).
+        # No farm said: the farm where the watch wearer clocked in (Tempo).
         prev_sin_granja = not (isinstance(prev_pedido, dict) and _texto(prev_pedido.get("Granja")))
         if not pedido["Granja"] and estado in ("PP_CAPTURE", "PP_CONFIRM", "PP_CREATE") and prev_sin_granja:
             ubic = self._mi_ubicacion()
@@ -907,19 +309,19 @@ class PedidoPiensoAgent:
                 pedido["Granja"] = ubic["granja"]
                 self._granja_por_fichaje = ubic
 
-        # Regla 7: matching de voz a códigos oficiales. Primero la granja.
+        # Rule 7: match voice to official codes. Farm first.
         aclaracion = self._resolver_granja(pedido)
         if aclaracion:
             return self._capturar(aclaracion)
         if not pedido["Granja"]:
             return self._capturar(None if self.chatGPTResponse["Message_text"] else "¿Para qué granja es el pedido?")
 
-        # Granja vigente y lote (reglas 3 y 4) antes de mirar piensos y silos.
+        # Valid farm and lot (rules 3 and 4) before looking at feeds and silos.
         cabecera = self.validatePedido(dict(pedido, Lineas=[]))
         granja_previa = _texto((prev_pedido or {}).get("Granja")) if isinstance(prev_pedido, dict) else ""
         if not cabecera["ok"] and cabecera.get("campo") in ("Granja", "LoteGranja"):
-            # La granja ya es válida si lo que falla es el lote (varios o ninguno
-            # activo): su mensaje informativo sale antes de preguntarlo.
+            # The farm is already valid if only the lot fails (several or no active
+            # lot): its info message goes out before asking.
             if cabecera.get("campo") == "LoteGranja" and pedido["Granja"] != granja_previa:
                 self._info_granja = self._mensaje_info_granja(pedido["Granja"])
             return self._capturar(cabecera["motivo"], cabecera.get("voz"))
@@ -932,21 +334,21 @@ class PedidoPiensoAgent:
 
         falta = self._siguiente_dato(pedido)
 
-        # Reglas de negocio (Persona 3). Valida granja y lote aunque falten líneas.
+        # Business rules. Validates farm and lot even when lines are missing.
         resultado = self.validatePedido(pedido)
         if not resultado["ok"]:
             if falta and resultado.get("campo") not in ("Granja", "LoteGranja"):
-                # Lo que falla es solo que el pedido está incompleto: pedimos el dato.
+                # The only failure is an incomplete order: ask for the missing data.
                 return self._capturar(None if self.chatGPTResponse["Message_text"] else falta)
             return self._capturar(*self._motivo_con_sugerencia(resultado, pedido))
         if falta:
             return self._capturar(None if self.chatGPTResponse["Message_text"] else falta)
 
-        # Pedido completo y válido. Si pasaba de 27000 kg, resultado["pedido"] es la lista.
+        # Complete, valid order. Over 27000 kg, resultado["pedido"] is the list.
         self._cerrar_validado(resultado, estado, prev_estado, prev_parms)
 
     def _flujo_varios(self, pedidos, estado, prev_estado, prev_parms, prev_pedido):
-        """Varios pedidos de la misma granja: el caso del pedido ya partido."""
+        """Several orders of the same farm: the case of an already split order."""
         normalizados = []
         for bruto in pedidos:
             pedido = self._normalizar_pedido(bruto)
@@ -974,7 +376,7 @@ class PedidoPiensoAgent:
         self._cerrar_validado(resultado, estado, prev_estado, prev_parms)
 
     def _cerrar_validado(self, resultado, estado, prev_estado, prev_parms):
-        """Guarda el pedido (o la lista partida), resume y solo crea si no cambió."""
+        """Stores the order (or the split list), summarises and only creates if nothing changed."""
         parms = self.chatGPTResponse["ModelParms"]
         pedidos_ok = resultado["pedido"]
         if not isinstance(pedidos_ok, list):
@@ -1038,7 +440,7 @@ class PedidoPiensoAgent:
         return base
 
     def _clave_pedido(self, pedido):
-        """Forma comparable de un pedido, para saber si cambió entre turnos."""
+        """Comparable form of an order, to know whether it changed between turns."""
         p = self._normalizar_pedido(pedido)
         return (
             p["Granja"], p["FechaPedido"], p["LoteGranja"], p["Observaciones"],
@@ -1049,11 +451,11 @@ class PedidoPiensoAgent:
         )
 
     # ------------------------------------------------------------------
-    # Matching (regla 7)
+    # Matching (rule 7)
     # ------------------------------------------------------------------
     def _resolver_granja(self, pedido):
-        """Sustituye granja y lote por sus códigos oficiales.
-        Devuelve un mensaje de aclaración si no se puede resolver."""
+        """Replaces farm and lot by their official codes.
+        Returns a clarification message if it cannot be resolved."""
         if pedido["Granja"]:
             try:
                 farms = self.brain_api["get_farms"](vigente_only=False).get("farms") or []
@@ -1079,7 +481,7 @@ class PedidoPiensoAgent:
         return None
 
     def _resolver_lineas(self, pedido):
-        """Sustituye pienso y silo por sus códigos oficiales."""
+        """Replaces feed and silo by their official codes."""
         if any(l["Pienso"] for l in pedido["Lineas"]):
             try:
                 piensos = self.brain_api["get_piensos"]().get("piensos") or []
@@ -1121,8 +523,8 @@ class PedidoPiensoAgent:
         return None
 
     def _normalizar_lote(self, pedido):
-        """«lote tres» -> «03» si coincide en número con un lote activo.
-        Ninguno, varios o no activo lo decide validatePedido (regla 4)."""
+        """«lote tres» -> «03» if it matches an active lot by number.
+        None, several or inactive is decided by validatePedido (rule 4)."""
         numero = normalize(pedido["LoteGranja"]).replace("lote", "").strip()
         if not numero.isdigit():
             return
@@ -1136,7 +538,7 @@ class PedidoPiensoAgent:
             pedido["LoteGranja"] = coinciden[0]
 
     def _siguiente_dato(self, pedido):
-        """Pregunta del siguiente dato que falta (sin contar el lote), o None."""
+        """Question for the next missing datum (not counting the lot), or None."""
         if not pedido["Granja"]:
             return "¿Para qué granja es el pedido?"
         if not pedido["Lineas"]:
@@ -1154,11 +556,11 @@ class PedidoPiensoAgent:
                 if not reparto["Silo"]:
                     return f"¿En qué silo van los {_fmt_kg(kilos)} kg de {linea['Pienso']}?"
         if not pedido["FechaPedido"]:
-            # Vacía: la fecha del mensaje, o la entrega automática si no dijo ninguna.
+            # Empty: the message's date, or the automatic delivery if none was said.
             programado = getattr(self, "_programado", None)
             if programado:
-                # Programado: la entrega cuenta desde que se cree, no desde ahora
-                # (y «mañana a las 8» es la hora de creación, no la de entrega).
+                # Scheduled: delivery counts from when it is really created, not from now
+                # (and "tomorrow at 8" is the creation time, not the delivery time).
                 pedido["FechaPedido"] = fecha_entrega(None, ahora=programado) or ""
             else:
                 pedido["FechaPedido"] = fecha_entrega(self.userMessageText) or fecha_entrega(None) or ""
@@ -1200,8 +602,8 @@ class PedidoPiensoAgent:
 
     @staticmethod
     def _lineas_compactas(pedido):
-        """«CC-21 1500 kg silo 1; CC-31 14000 kg silos 1, 2 y 3» y el total.
-        Agrupa por pienso para que quepa en la pantalla del reloj."""
+        """«CC-21 1500 kg silo 1; CC-31 14000 kg silos 1, 2 y 3» and the total.
+        Groups by feed so it fits on the watch screen."""
         orden, kilos, silos = [], {}, {}
         for linea in pedido["Lineas"]:
             pienso = linea["Pienso"]
@@ -1223,7 +625,7 @@ class PedidoPiensoAgent:
         return "; ".join(partes), sum(kilos.values())
 
     def _resumen_pedidos(self, pedidos):
-        """Resumen corto de las entregas en que se parte un pedido grande."""
+        """Short summary of the deliveries a big order is split into."""
         compactos = [self._lineas_compactas(p) for p in pedidos]
         total = sum(kg for _, kg in compactos)
         fechas = {p.get("FechaPedido") for p in pedidos}
@@ -1244,10 +646,10 @@ class PedidoPiensoAgent:
         return texto, voz
 
     def _aviso_silos_compartidos(self, pedidos):
-        """Avisa si las entregas de un mismo día mandan a un silo más de lo que admite.
+        """Warns if the deliveries of one day send more to a silo than it can take.
 
-        Brain no da el stock del silo, así que no se rechaza: se dice en voz alta
-        para que el usuario decida (más silos, o entregas otro día)."""
+        Brain does not give the silo's stock, so it is not rejected: it is said aloud
+        so the user decides (more silos, or deliveries on another day)."""
         if len({p.get("FechaPedido") for p in pedidos}) != 1:
             return "", ""
         try:
@@ -1281,7 +683,7 @@ class PedidoPiensoAgent:
 
 
     # ------------------------------------------------------------------
-    # processResponse: efectos reales (Persona 1)
+    # processResponse: real side effects
     # ------------------------------------------------------------------
     def processResponse(self):
         parms = self.chatGPTResponse.get("ModelParms") or {}
@@ -1299,7 +701,7 @@ class PedidoPiensoAgent:
             return
 
         if estado != "PP_CREATE":
-            return  # captura, confirmación o error: nunca se crea nada
+            return  # capture, confirmation or error: nothing is ever created
 
         pedidos = [p for p in (parms.get("Pedido") or []) if isinstance(p, dict)]
         if parms.get("Validado") != "Si" or not pedidos:
@@ -1307,7 +709,7 @@ class PedidoPiensoAgent:
             self.set_message("El pedido no está validado todavía.")
             return
 
-        # Revalidación justo antes de crear. Un pedido grande puede volver partido.
+        # Revalidate right before creating. A big order may come back split.
         trozos = []
         for pedido in pedidos:
             resultado = self.validatePedido(pedido)
@@ -1328,7 +730,7 @@ class PedidoPiensoAgent:
         for trozo in trozos:
             try:
                 creado = self.createPedido(trozo)
-            except Exception as exc:  # el helper lanza si Brain falla
+            except Exception as exc:  # the helper raises if Brain fails
                 self.log("error creando pedido: %s", exc)
                 self._quedan_por_crear(parms, trozos, ids)
                 aviso = f"He creado {', '.join(ids)}. " if ids else ""
@@ -1365,56 +767,53 @@ class PedidoPiensoAgent:
             self.end_conversation()
 
     def _quedan_por_crear(self, parms, trozos, ids):
-        """Tras un fallo parcial deja en el estado solo las entregas que faltan.
+        """After a partial failure, leaves in the state only the missing deliveries.
 
-        Si se reintentara la lista entera, las ya creadas saldrían otra vez y
-        Brain tendría entregas duplicadas. Sigue en confirmación y validado: al
-        decir «sí» se crean solo las pendientes."""
+        If the whole list were retried, the already created ones would come out again
+        and Brain would have duplicate deliveries. Stays in confirmation and validated:
+        saying «sí» creates only the pending ones."""
         parms["Pedido"] = list(trozos[len(ids):])
         parms["Estado"] = "PP_CONFIRM"
 
     def validatePedido(self, pedido):
-        """Valida las reglas de negocio de un pedido. No crea nada ni cierra el agente.
+        """Validates an order's business rules. Creates nothing and does not close the agent.
 
-        Recibe un pedido (dict) con la estructura oficial, o la lista ``Pedido``.
-        Una lista de un solo elemento se valida como ese pedido. Varios elementos
-        solo son válidos si todos son de la misma granja y cada uno cumple las
-        reglas; si hay más de una granja, se rechaza. Un pedido de más de
-        27000 kg se parte en varios: ``pedido`` es entonces una lista y cada
-        elemento cumple el mínimo, el máximo, el silo y el resto de reglas.
+        Takes an order (dict) with the official structure, or the ``Pedido`` list.
+        A one-element list is validated as that order. Several elements are only
+        valid if all are from the same farm and each meets the rules; with more than
+        one farm it is rejected. An order over 27000 kg is split: ``pedido`` is then
+        a list and each element meets the minimum, the maximum, the silo and the rest.
 
-        No lee ``Validado`` ni ``Estado``. No modifica ``chatGPTResponse``, no
-        llama a ``set_message``, no llama a ``create_pedido`` y no llama a
-        ``end_conversation``. Quien orquesta el flujo decide el estado: si el
-        resultado no es válido, hay que quedarse en captura y enseñar el motivo.
+        It does not read ``Validado`` nor ``Estado``. It does not modify
+        ``chatGPTResponse``, call ``set_message``, ``create_pedido`` or
+        ``end_conversation``. Whoever orchestrates the flow decides the state: if the
+        result is not valid, stay in capture and show the reason.
 
-        Devuelve siempre un dict con estas claves:
+        Always returns a dict with these keys:
 
-        - ``ok``: True solo si el pedido ya cumple todas las reglas obligatorias.
-        - ``codigo``: ``ok`` o un código estable de rechazo (``granja_no_vigente``,
+        - ``ok``: True only if the order already meets all the mandatory rules.
+        - ``codigo``: ``ok`` or a stable rejection code (``granja_no_vigente``,
           ``lote_multiple``, ``silo_capacidad``, ``pienso_etapa``, ``kilos_minimo``…).
-        - ``motivo``: frase corta en castellano para la pantalla. Vacía si ``ok``.
-        - ``voz``: frase aún más corta para el reloj. Vacía si ``ok``.
-          Quien responde puede usar ``set_message(motivo, voz)``.
-        - ``campo``: dato a corregir (``Granja``, ``LoteGranja``, ``Pienso``,
-          ``Silo``, ``Kilos``, ``Lineas`` o ``Pedido``), o None.
-        - ``opciones``: lotes activos cuando hay que elegir. Si no, lista vacía.
-        - ``aclaracion``: True cuando no se rechaza un dato malo, sino que hay
-          que elegir (varios lotes activos). Tampoco entonces se crea ni se cierra.
-        - ``pedido``: pedido normalizado si ``ok`` (o lista, si la entrada era
-          una lista de varios). None si no es válido. Códigos oficiales:
-          ``Granja``, ``LoteGranja`` y ``Pienso`` como en Brain; ``Silo`` como
-          string del id; ``Kilos`` como int si es entero y si no como float.
-          ``FechaPedido`` vacía se conserva: la rellena el flujo con
-          ``fecha_entrega``. Si viene informada, tiene que ser un YYYYMMDD
-          laborable (lunes a viernes).
-        - ``contexto``: ``tipo_granja``, ``etapa_actual`` (None en MADRES) y
-          ``lote`` cuando ya se conocen. En una lista de varios pedidos válidos,
-          ``contexto`` es la lista de contextos.
+        - ``motivo``: short Spanish phrase for the screen. Empty if ``ok``.
+        - ``voz``: even shorter phrase for the watch. Empty if ``ok``.
+          The caller can use ``set_message(motivo, voz)``.
+        - ``campo``: datum to fix (``Granja``, ``LoteGranja``, ``Pienso``,
+          ``Silo``, ``Kilos``, ``Lineas`` or ``Pedido``), or None.
+        - ``opciones``: active lots when a choice is needed. Otherwise an empty list.
+        - ``aclaracion``: True when a bad datum is not being rejected but a choice
+          is needed (several active lots). Nothing is created or closed then either.
+        - ``pedido``: normalised order if ``ok`` (or a list, if the input was a list
+          of several). None if not valid. Official codes: ``Granja``, ``LoteGranja``
+          and ``Pienso`` as in Brain; ``Silo`` as the id string; ``Kilos`` as int if
+          whole, else float. An empty ``FechaPedido`` is kept: the flow fills it with
+          ``fecha_entrega``. If given, it must be a working-day (Mon-Fri) YYYYMMDD.
+        - ``contexto``: ``tipo_granja``, ``etapa_actual`` (None for MADRES) and
+          ``lote`` once known. For a list of several valid orders, ``contexto`` is
+          the list of contexts.
 
-        Los códigos de granja, pienso y silo tienen que ser ya los oficiales.
-        Aquí no se hace matching de voz: un nombre que no esté en el catálogo
-        se rechaza para que se corrija el código.
+        Farm, feed and silo codes must already be the official ones. No voice
+        matching here: a name that is not in the catalogue is rejected so the code
+        gets corrected.
         """
         if isinstance(pedido, list):
             return self._validar_lista_pedidos(pedido)
@@ -1522,9 +921,8 @@ class PedidoPiensoAgent:
         return lineas
 
     def _validar_un_pedido(self, pedido, programa_ya_validado=False):
-        # La cabecera ya no trae varias granjas: _rechazo_si_mezcla_granjas
-        # se ha ejecutado antes. Si aun así quedara un separador suelto,
-        # nos quedamos con el único código.
+        # The header no longer carries several farms: _rechazo_si_mezcla_granjas has
+        # run before. If a stray separator is left, keep the only code.
         partes = _partir_granja(pedido.get("Granja"))
         if not partes:
             return _rechazo(
@@ -1552,8 +950,8 @@ class PedidoPiensoAgent:
             return error
         granja_oficial = _texto(farm.get("Granja"))
         if farm.get("Vigente") is not True:
-            # get_farms() por defecto oculta las no vigentes. get_farm sí las
-            # devuelve, y solo Vigente True cuenta como vigente.
+            # get_farms() hides non-valid farms by default. get_farm returns them,
+            # and only Vigente True counts as valid.
             return _rechazo(
                 "granja_no_vigente",
                 "La granja no está vigente. Indica otra granja.",
@@ -1651,12 +1049,12 @@ class PedidoPiensoAgent:
         return _aceptar(pedido_ok, contexto)
 
     def _buscar_granja(self, codigo):
-        """Localiza la granja por código oficial.
+        """Finds the farm by official code.
 
-        Una excepción de get_farm se trata como granja inexistente: el helper
-        de Brain responde así cuando el código no existe. No se usa get_farms()
-        con el filtro por defecto, porque ese filtro no devuelve las no vigentes
-        y una granja no vigente parecería inexistente.
+        A get_farm exception is treated as a non-existent farm: Brain's helper answers
+        that way when the code does not exist. get_farms() with the default filter is
+        not used, because it does not return non-valid farms and a non-valid farm
+        would look non-existent.
         """
         funcion = self._funcion_brain("get_farm")
         if funcion is None:
@@ -1708,7 +1106,7 @@ class PedidoPiensoAgent:
         return cache[clave]
 
     def _guardar_consulta(self, clave, resultado):
-        """Guarda solo consultas correctas. Un fallo no se cachea: el turno puede reintentar."""
+        """Stores only successful queries. A failure is not cached: the turn may retry."""
         cache = getattr(self, "_consultas_turno", None)
         if isinstance(cache, dict):
             cache[clave] = resultado
@@ -1758,10 +1156,10 @@ class PedidoPiensoAgent:
         return correcto
 
     def _resolver_tipo(self, farm, programa):
-        """Devuelve (tipo, conflicto).
+        """Returns (type, conflict).
 
-        El circuito sale de TipoGranja o de program_type. Si los dos vienen
-        informados y no coinciden, no se elige uno: el pedido se rechaza.
+        The circuit comes from TipoGranja or program_type. If both are given and do
+        not match, neither is picked: the order is rejected.
         """
         tipo_granja = _texto(farm.get("TipoGranja")).upper()
         tipo_programa = _texto(programa.get("program_type")).upper()
@@ -1966,13 +1364,12 @@ class PedidoPiensoAgent:
         return None
 
     def _fichas_pienso(self, texto, indice):
-        """Todas las fichas del catálogo con ese código oficial.
+        """All catalogue entries with that official code.
 
-        Solo ignora mayúsculas: no hay matching de nombres. El catálogo de Brain
-        repite algunos códigos con etapas distintas (CL-01 en las etapas 1 y 2,
-        CL-03 en la 1 y la 4): hay una ficha por etapa, y la que vale la elige
-        la validación según la etapa de la granja. Dos códigos que solo difieren
-        en mayúsculas no se dan por buenos.
+        Only ignores case: no name matching. Brain's catalogue repeats some codes with
+        different stages (CL-01 in stages 1 and 2, CL-03 in 1 and 4): there is one
+        entry per stage, and validation picks the right one from the farm's stage.
+        Two codes that differ only in case are not accepted.
         """
         bruto = _texto(texto)
         if not bruto:
@@ -1986,10 +1383,10 @@ class PedidoPiensoAgent:
         return []
 
     def _ficha_pienso(self, texto, indice, etapa=None):
-        """La ficha de un código, o None si no es oficial o es ambigua.
+        """The entry for a code, or None if not official or ambiguous.
 
-        Con un código repetido en el catálogo hace falta la ``etapa`` para saber
-        cuál de sus fichas se quiere."""
+        With a code repeated in the catalogue, ``etapa`` is needed to know which
+        entry is meant."""
         fichas = self._fichas_pienso(texto, indice)
         if len(fichas) == 1:
             return fichas[0]
@@ -2000,10 +1397,10 @@ class PedidoPiensoAgent:
         return None
 
     def _validar_capacidad_silos(self, grupos):
-        """Suma las líneas que van al mismo silo, aunque sean de piensos distintos.
+        """Adds up lines going to the same silo, even if of different feeds.
 
-        La API solo trae Capacidad, no un stock actual. Igualar la capacidad
-        cabe; superarla, no.
+        The API only gives Capacidad, not a current stock. Equalling the capacity
+        fits; exceeding it does not.
         """
         por_silo = {}
         for grupo in grupos:
@@ -2039,9 +1436,9 @@ class PedidoPiensoAgent:
         return propias
 
     def _validar_programa_madres(self, grupos, filas):
-        """En MADRES no hay etapas. Cada silo del programa admite un pienso.
+        """MADRES has no stages. Each silo in the program takes one feed.
 
-        Un pienso secundario (Principal falso) no se admite en madres.
+        A secondary feed (Principal false) is not accepted in madres.
         """
         permitidos = {}
         for fila in filas:
@@ -2100,19 +1497,18 @@ class PedidoPiensoAgent:
         return None
 
     def _validar_programa_engorde(self, grupos, filas):
-        """Reglas de etapa, pienso permitido, mínimo, máximo y medicado.
+        """Rules for stage, allowed feed, minimum, maximum and medicated.
 
-        El pienso permitido en una etapa es el que aparece en una fila del
-        programa de esa etapa y cuya Etapa del catálogo coincide. Un secundario
-        (Principal falso) solo se admite en ENGORDE, solo en la etapa actual y
-        solo si esa etapa lo tiene en el programa. Sus kilos no pueden pasar
-        el pendiente de su fila (Prevista - Real). En la etapa siguiente no vale.
+        The feed allowed in a stage is the one in a program row of that stage whose
+        catalogue Etapa matches. A secondary (Principal false) is only accepted in
+        ENGORDE, only in the current stage and only if that stage has it in the
+        program. Its kilos cannot exceed its row's pending amount (Prevista - Real).
+        It is not valid in the next stage.
 
-        El mínimo de la etapa actual solo impide pedir la etapa siguiente.
-        Se puede pedir la etapa actual sin haber llegado a ese mínimo.
-        El máximo se aplica a Real + kilos del pedido de esa etapa. Si una
-        etapa no lleva kilos en el pedido, no se rechaza aunque su Real
-        histórico ya supere el máximo.
+        The current stage's minimum only blocks ordering the next stage. The current
+        stage can be ordered without reaching that minimum. The maximum applies to
+        Real + the order's kilos of that stage. If a stage carries no kilos in the
+        order, it is not rejected even if its historical Real already exceeds the maximum.
         """
         por_etapa = {}
         for fila in filas:
@@ -2153,13 +1549,13 @@ class PedidoPiensoAgent:
             etapa_catalogo = _entero(grupo["ficha"].get("Etapa"))
             etapas_programa = etapas_pienso.get(grupo["pienso"].casefold(), [])
             es_secundario = grupo["ficha"].get("Principal") is False
-            # El principal puede ser de la etapa actual o de la siguiente.
-            # El secundario solo de la actual, y tiene que estar en el programa.
+            # The main feed may be from the current or the next stage.
+            # A secondary only from the current one, and it must be in the program.
             etapa_permitida = etapa_catalogo == actual or (
                 not es_secundario and etapa_catalogo == siguiente
             )
-            # El programa de Brain solo lista los piensos principales: un
-            # secundario no sale en sus filas, y basta con que su etapa exista.
+            # Brain's program only lists main feeds: a secondary is not in its rows,
+            # and it is enough that its stage exists.
             en_programa = etapa_catalogo in (por_etapa if es_secundario else etapas_programa)
             if etapa_catalogo is None or not en_programa or not etapa_permitida:
                 return (
@@ -2171,8 +1567,8 @@ class PedidoPiensoAgent:
                     ),
                     actual,
                 )
-            # Prohibido en la última etapa del programa, tanto si la granja ya
-            # está en ella como si este pedido entra en ella.
+            # Forbidden in the last stage of the program, whether the farm is already
+            # in it or this order enters it.
             if etapa_catalogo == ultima and grupo["ficha"].get("Medicado") is True:
                 return (
                     _rechazo(
@@ -2225,8 +1621,8 @@ class PedidoPiensoAgent:
                     actual,
                 )
 
-        # Primero la etapa actual y después la siguiente, para no depender
-        # del orden en que el usuario haya dictado los piensos.
+        # Current stage first, then the next, so we do not depend on the order
+        # in which the user dictated the feeds.
         etapas_pedidas = [etapa for etapa in (actual, siguiente) if kilos_por_etapa.get(etapa, 0) > 0]
         for etapa in etapas_pedidas:
             kilos = kilos_por_etapa[etapa]
@@ -2246,7 +1642,7 @@ class PedidoPiensoAgent:
                 continue
             quedan = limites["maximo"] - limites["real"]
             texto_quedan = f" Quedan {_fmt_kg(quedan)} kg." if quedan > _TOLERANCIA_KG else ""
-            # Con menos de un pedido de margen no hay unos kilos que corregir.
+            # With less than one order of margin there are no kilos to correct.
             corregir = not _menor(quedan, KILOS_MINIMO_PEDIDO)
             if etapa == ultima or siguiente is None or etapa != actual:
                 return (
@@ -2271,9 +1667,9 @@ class PedidoPiensoAgent:
         return None, actual
 
     def _ficha_para_etapa(self, grupo, actual, siguiente):
-        """De las fichas de un código repetido, la que toca ahora: la de la etapa
-        actual y, si es principal, la de la siguiente. Si ninguna, la primera, y
-        la validación la rechaza por etapa."""
+        """Of the entries of a repeated code, the one that applies now: the current
+        stage's and, if main, the next one's. If none, the first, and validation
+        rejects it by stage."""
         fichas = grupo.get("fichas") or [grupo["ficha"]]
         for etapa in (actual, siguiente):
             for ficha in fichas:
@@ -2284,10 +1680,10 @@ class PedidoPiensoAgent:
         return fichas[0]
 
     def _validar_secundarios(self, secundarios, por_etapa):
-        """Cada secundario se limita a lo que queda de su etapa: Prevista - Real.
+        """Each secondary is limited to what is left of its stage: Prevista - Real.
 
-        Si el programa trae una fila con el propio secundario, se usa esa; si no
-        (lo normal en Brain), la fila de referencia de la etapa."""
+        If the program has a row with the secondary itself, that one is used; if not
+        (the normal case in Brain), the stage's reference row."""
         for info in secundarios.values():
             filas = [
                 fila
@@ -2329,7 +1725,7 @@ class PedidoPiensoAgent:
         return etapas
 
     def _validar_fecha_entrega(self, fecha):
-        """Una fecha vacía aún no se ha pedido. Una fecha puesta tiene que ser laborable."""
+        """An empty date has not been asked for yet. A given date must be a working day."""
         if not _texto(fecha):
             return None
         if _es_fecha_laborable(fecha):
@@ -2342,11 +1738,11 @@ class PedidoPiensoAgent:
         )
 
     def _validar_pedido_grande(self, pedido, programa, tipo, granja, lote, grupos):
-        """Parte un pedido de más de 27000 kg y valida cada entrega.
+        """Splits an order over 27000 kg and validates each delivery.
 
-        El programa (etapa, máximo, secundarios) se mira sobre el total, para
-        no saltarse un límite partiéndolo. El silo y los 5000–27000 kg se
-        comprueban en cada entrega.
+        The program (stage, maximum, secondaries) is checked on the total, so a limit
+        cannot be skipped by splitting. The silo and the 5000–27000 kg are checked on
+        each delivery.
         """
         filas = self._filas_de_la_granja(programa.get("rows") or [], granja)
         if not filas:
@@ -2379,8 +1775,8 @@ class PedidoPiensoAgent:
                 "Lineas": lineas,
                 "Observaciones": _texto(pedido.get("Observaciones")),
             }
-            # La etapa (mínimo, máximo, secundarios) ya se ha mirado sobre el total:
-            # volver a mirarla en cada entrega rechazaría pedidos válidos de dos piensos.
+            # The stage (minimum, maximum, secondaries) was already checked on the total:
+            # checking it again on each delivery would reject valid two-feed orders.
             resultado = self._validar_un_pedido(sub, programa_ya_validado=True)
             if not resultado["ok"] or isinstance(resultado.get("pedido"), list):
                 return resultado if not resultado["ok"] else self._rechazo_no_divisible(grupos)
@@ -2389,7 +1785,7 @@ class PedidoPiensoAgent:
         return _aceptar(aceptados, contextos)
 
     def _numero_de_pedidos(self, grupos):
-        """Entregas necesarias para caber en 27000 kg y en la capacidad de cada silo."""
+        """Deliveries needed to fit 27000 kg and each silo's capacity."""
         total = _suma_grupos(grupos)
         numero = 1
         while _mayor(total, numero * KILOS_MAXIMO_PEDIDO):
@@ -2419,11 +1815,11 @@ class PedidoPiensoAgent:
 
     @staticmethod
     def _repartir_kilos(kilos, numero, desfase):
-        """Kilos de una línea entre ``numero`` entregas, en kilos enteros si se puede.
+        """Kilos of a line over ``numero`` deliveries, in whole kilos if possible.
 
-        El resto (27001 kg en 2 entregas) se reparte de uno en uno, empezando
-        donde acabó la línea anterior, para que las entregas queden parejas.
-        Devuelve las cantidades y el desfase con el que sigue la línea siguiente."""
+        The remainder (27001 kg in 2 deliveries) is spread one by one, starting where
+        the previous line ended, so the deliveries come out even.
+        Returns the amounts and the offset the next line continues with."""
         if float(kilos).is_integer():
             base, resto = divmod(int(round(kilos)), numero)
             cantidades = [base] * numero
@@ -2436,7 +1832,7 @@ class PedidoPiensoAgent:
         return cantidades, desfase
 
     def _partir_en_lineas(self, grupos):
-        """Reparte cada línea a partes (casi) iguales. None si alguna entrega no sería válida."""
+        """Splits each line into (almost) equal parts. None if any delivery would not be valid."""
         numero = self._numero_de_pedidos(grupos)
         if not numero or numero < 2:
             return None
@@ -2533,11 +1929,11 @@ class PedidoPiensoAgent:
         }
 
     # ------------------------------------------------------------------
-    # Opcional 5: mensaje informativo de la granja
+    # Optional 5: farm info message
     # ------------------------------------------------------------------
     def _mensaje_info_granja(self, granja):
-        """Texto y voz cortos con la situación de la granja, o None.
-        Persona 1: el mensaje. Los datos salen de infoGranja() (Persona 3)."""
+        """Short text and voice with the farm's situation, or None.
+        The data comes from infoGranja()."""
         try:
             info = self.infoGranja(granja)
         except Exception as exc:
@@ -2562,13 +1958,13 @@ class PedidoPiensoAgent:
         if pendiente is None:
             pendiente_txt = voz_pendiente = ""
         elif pendiente <= _TOLERANCIA_KG:
-            # Ya ha pasado lo previsto: decir «0 kg» sería engañoso.
+            # What was planned has passed: saying "0 kg" would be misleading.
             pendiente_txt = " Ya ha pasado lo previsto."
             voz_pendiente = ", ya ha pasado lo previsto"
         else:
             pendiente_txt = f" Quedan {_fmt_kg(pendiente)} kg previstos."
             voz_pendiente = f", quedan {_fmt_kg(pendiente)} kilos"
-            # Lo previsto es menos que un pedido, pero el máximo de la etapa deja más.
+            # What is planned is less than one order, but the stage maximum leaves more.
             if pendiente < KILOS_MINIMO_PEDIDO and margen is not None and margen > pendiente + _TOLERANCIA_KG:
                 pendiente_txt += f" Admite hasta {_fmt_kg(margen)} kg."
         return (
@@ -2577,8 +1973,8 @@ class PedidoPiensoAgent:
         )
 
     # ------------------------------------------------------------------
-    # Sugerencias al rechazar: decir qué sí vale. Nunca se cambia el pedido
-    # por el usuario; solo se le orienta (la guía prohíbe sustituir solo).
+    # Suggestions on rejection: say what would be valid. The order is never
+    # changed for the user, only guided (the guide forbids replacing on our own).
     # ------------------------------------------------------------------
     CODIGOS_PIENSO = {
         "pienso_etapa",
@@ -2600,7 +1996,7 @@ class PedidoPiensoAgent:
         voz = resultado.get("voz") or motivo
         try:
             extra, extra_voz = self._sugerencia(resultado.get("codigo"), pedido)
-        except Exception as exc:  # una sugerencia nunca debe romper el rechazo
+        except Exception as exc:  # a suggestion must never break the rejection
             self.log("sin sugerencia para %s: %s", resultado.get("codigo"), exc)
             extra = extra_voz = None
         if not extra:
@@ -2653,7 +2049,7 @@ class PedidoPiensoAgent:
         return f"Puedes pedir {' o '.join(partes)}.", f"Puedes pedir {primero}."
 
     def _sugerencia_silos(self, granja, pedido):
-        """En ENGORDE, dice si el exceso cabe en otro silo o cuánto queda libre."""
+        """For ENGORDE, says whether the excess fits in another silo or how much is free."""
         if self._tipo_de_programa(granja) != "ENGORDE":
             return None, None
         silos, error = self._consultar_lista("get_farm_silos", "silos", _texto(granja))
@@ -2713,7 +2109,7 @@ class PedidoPiensoAgent:
         return " ".join(frases), voz
 
     def _tipo_de_programa(self, granja):
-        """ENGORDE o MADRES a partir del programa, sin pasar por infoGranja."""
+        """ENGORDE or MADRES from the program, without going through infoGranja."""
         codigo = _texto(granja)
         if not codigo:
             return None
@@ -2731,7 +2127,7 @@ class PedidoPiensoAgent:
         return None
 
     def _tope_sugerido(self, margen):
-        """Kilos que se pueden ofrecer: no más de 27000 ni un pedido menor de 5000."""
+        """Kilos that can be offered: no more than 27000 and no order under 5000."""
         if margen is None:
             return None
         tope = min(float(margen), float(KILOS_MAXIMO_PEDIDO))
@@ -2740,21 +2136,20 @@ class PedidoPiensoAgent:
         return tope
 
     def piensosPermitidos(self, granja):
-        """Qué se puede pedir ahora, con el mismo criterio que validatePedido.
+        """What can be ordered now, with the same criteria as validatePedido.
 
-        No usa infoGranja: si esa consulta no puede resumir la granja, la pista
-        sigue saliendo del programa y del catálogo.
+        Does not use infoGranja: if that query cannot summarise the farm, the hint
+        still comes from the program and the catalogue.
 
         ENGORDE: {"tipo": "ENGORDE", "piensos": [(codigo, max_kg), ...]}
-          Código oficial del catálogo, sin distinguir mayúsculas, y solo si su
-          Etapa es la del programa. Principal de la etapa actual y, si el Real
-          ya cubre el mínimo, el de la siguiente. Secundario solo de la etapa
-          actual, hasta su Prevista - Real. Sin medicados en la última etapa.
-          max_kg = min(margen de esa etapa, 27000). No se ofrece si queda por
-          debajo de 5000 kg.
-        MADRES: {"tipo": "MADRES", "silos": [(silo, pienso), ...]} sin silos
-          que no tengan pienso.
-        None si no se puede calcular.
+          Official catalogue code, case-insensitive, and only if its Etapa is the
+          program's. Main feed of the current stage and, if Real already covers the
+          minimum, the next one's. Secondary only of the current stage, up to its
+          Prevista - Real. No medicated in the last stage.
+          max_kg = min(stage margin, 27000). Not offered if under 5000 kg.
+        MADRES: {"tipo": "MADRES", "silos": [(silo, pienso), ...]} without silos
+          that have no feed.
+        None if it cannot be computed.
         """
         codigo_granja = _texto(granja)
         tipo = self._tipo_de_programa(codigo_granja)
@@ -2853,8 +2248,8 @@ class PedidoPiensoAgent:
                 resultado.append((codigo, tope))
             if etapa != actual or limites is None:
                 continue
-            # Los secundarios no salen en el programa: se ofrecen desde el catálogo,
-            # con lo que queda de la etapa (Prevista - Real) o el margen si es menor.
+            # Secondaries are not in the program: offered from the catalogue, with what is
+            # left of the stage (Prevista - Real) or the margin if smaller.
             pendiente = max(0.0, limites["prevista"] - limites["real"])
             margen = min(pendiente, margen_etapa) if margen_etapa is not None else pendiente
             tope = self._tope_sugerido(margen)
@@ -2877,28 +2272,27 @@ class PedidoPiensoAgent:
         return {"tipo": "ENGORDE", "piensos": resultado}
 
     def infoGranja(self, granja):
-        """Datos para el mensaje informativo de la granja (opcional 5).
+        """Data for the farm info message (optional 5).
 
-        No lanza: si Brain falla o faltan datos, devuelve None y el turno sigue.
-        Reutiliza la caché de ``_consultar_programa`` y ``_consultar_lista``.
+        Never raises: if Brain fails or data is missing, returns None and the turn goes on.
+        Reuses the cache of ``_consultar_programa`` and ``_consultar_lista``.
 
         ENGORDE: {"tipo": "ENGORDE", "etapa": int, "pienso": str|None,
                   "pendiente": float|None, "margen": float|None}
-            etapa: la misma que validatePedido (la más alta con Real > 0; si
-            todas están a 0, la 1).
-            pienso: el de esa etapa que el catálogo marca Principal y cuya
-            Etapa del catálogo es esa etapa, si además sale en el programa.
-            None si el catálogo no tiene un principal para la etapa.
-            margen: max(0, máximo de la etapa - Real): lo que admite la etapa
-            aunque lo previsto ya sea poco.
-            pendiente: max(0, Prevista - Real) de la fila de referencia de la
-            etapa (la de mayor Real), la misma que usa validatePedido para
-            limitar los kilos. None si esa fila no se puede leer.
+            etapa: same as validatePedido (highest with Real > 0; if all are 0, 1).
+            pienso: the catalogue's Principal for that stage whose catalogue Etapa is
+            that stage, if it also appears in the program. None if the catalogue has
+            no main feed for the stage.
+            margen: max(0, stage maximum - Real): what the stage admits even if
+            the planned amount is small.
+            pendiente: max(0, Prevista - Real) of the stage's reference row (highest
+            Real), the same validatePedido uses to limit kilos. None if that row
+            cannot be read.
         MADRES: {"tipo": "MADRES", "silos": [(silo, pienso), ...]}
-            El reparto sale de las filas del programa, no de get_farm_silos
-            (ese endpoint solo trae la capacidad).
-        El programa es de la granja, no del lote: varios lotes no cambian
-        la etapa ni el pendiente.
+            The split comes from the program rows, not get_farm_silos (that
+            endpoint only gives the capacity).
+        The program belongs to the farm, not the lot: several lots do not change the
+        stage nor the pending amount.
         """
         try:
             return self._datos_info_granja(granja)
@@ -2973,13 +2367,12 @@ class PedidoPiensoAgent:
         }
 
     def _pienso_principal_etapa(self, filas, etapa, piensos):
-        """Código oficial del principal de la etapa, o None.
+        """Official code of the stage's main feed, or None.
 
-        Tiene que estar en las filas de esta etapa y el catálogo tiene que
-        marcarlo Principal con esa misma Etapa. No se sustituye por otro
-        pienso de la etapa si no hay principal: un secundario no se anuncia
-        como principal. Si hay varios, se prefiere el de la fila de referencia
-        (la que aporta el pendiente).
+        It must be in this stage's rows and the catalogue must mark it Principal with
+        that same Etapa. It is not replaced by another feed of the stage if there is no
+        main: a secondary is not announced as main. If there are several, the one on
+        the reference row (the one giving the pending amount) is preferred.
         """
         indice = self._indice_piensos(piensos)
 
@@ -3006,7 +2399,7 @@ class PedidoPiensoAgent:
         return None
 
     # ------------------------------------------------------------------
-    # Opcional 1: consultas informativas (Persona 1). No crean ni cambian nada.
+    # Optional 1: info queries. They create and change nothing.
     # ------------------------------------------------------------------
     def handle_info_state(self, estado):
         model_parms = self.chatGPTResponse["ModelParms"]
@@ -3067,11 +2460,11 @@ class PedidoPiensoAgent:
         self.set_message(texto, voz)
 
     # ------------------------------------------------------------------
-    # Consultas sin crear nada: filtros de granjas y simulación de pedido.
+    # Queries that create nothing: farm filters and order simulation.
     # ------------------------------------------------------------------
     def _info_granjas_filtradas(self):
-        """«¿Qué granjas de madres hay en Lleida?». None si la pregunta no filtra
-        o si nombra una granja concreta (entonces vale la ficha de esa granja)."""
+        """«¿Qué granjas de madres hay en Lleida?». None if the question does not filter
+        or names a specific farm (then that farm's sheet applies)."""
         farms = self.brain_api["get_farms"](vigente_only=False).get("farms") or []
         nombrada = getattr(self, "_granja_consulta", "")
         if nombrada and match_granja(nombrada, farms)["status"] == "ok":
@@ -3120,8 +2513,8 @@ class PedidoPiensoAgent:
         )
 
     def _info_simular(self):
-        """«¿Si pido 10.000 de CC-31 a Los Almendros, cabe?». Aplica validatePedido
-        a un pedido hipotético. No crea nada ni toca el pedido en curso."""
+        """«¿Si pido 10.000 de CC-31 a Los Almendros, cabe?». Applies validatePedido
+        to a hypothetical order. Creates nothing and does not touch the order in progress."""
         pedido = self._normalizar_pedido(getattr(self, "_simulacion", None) or {})
         if not pedido["Granja"]:
             en_curso = (self.chatGPTResponse["ModelParms"].get("Pedido") or [{}])[0]
@@ -3133,7 +2526,7 @@ class PedidoPiensoAgent:
         aclaracion = self._resolver_granja(pedido)
         if aclaracion:
             return aclaracion, aclaracion
-        # Granja inexistente o no vigente: se dice antes de mirar piensos y silos.
+        # Unknown or non-valid farm: said before looking at feeds and silos.
         cabecera = self._validar_simulado(dict(pedido, Lineas=[]))
         if not cabecera["ok"] and cabecera.get("campo") == "Granja":
             return f"No se puede: {cabecera['motivo']}", f"No se puede. {cabecera['voz']}"
@@ -3172,7 +2565,7 @@ class PedidoPiensoAgent:
         if len(repartos) > 1:
             return "¿En qué silo va cada reparto?", "¿En qué silo?"
 
-        # Un solo reparto sin silo: probamos los silos de la granja.
+        # A single split without a silo: try the farm's silos.
         try:
             silos = self.brain_api["get_farm_silos"](pedido["Granja"]).get("silos") or []
         except Exception as exc:
@@ -3184,8 +2577,8 @@ class PedidoPiensoAgent:
             candidato["Lineas"][0]["LineasPienso"][0]["Silo"] = _texto(s.get("Silo"))
             res = self._validar_simulado(candidato)
             if res["ok"] and isinstance(res["pedido"], list):
-                # Más de 27000 kg: se parte en entregas. Listar silos sería decir
-                # que el pedido entero entra en cada uno.
+                # Over 27000 kg: split into deliveries. Listing silos would mean the whole
+                # order fits in each one.
                 return self._simulacion_partida(len(res["pedido"]), total, pienso, nombre)
             if res["ok"]:
                 caben.append(_texto(s.get("Silo")))
@@ -3216,8 +2609,8 @@ class PedidoPiensoAgent:
         )
 
     def _validar_simulado(self, pedido):
-        """validatePedido para una simulación. Con varios lotes activos usa el
-        primero: el lote no cambia si cabe o no."""
+        """validatePedido for a simulation. With several active lots uses the first:
+        the lot does not change whether it fits."""
         res = self.validatePedido(pedido)
         if not res["ok"] and res.get("aclaracion") and res.get("opciones"):
             pedido["LoteGranja"] = _texto(res["opciones"][0])
@@ -3225,7 +2618,7 @@ class PedidoPiensoAgent:
         return res
 
     def _granja_para_consulta(self, obligatoria, usar_ubicacion=True):
-        """Granja por la que se pregunta; si no dice ninguna, la del pedido en curso."""
+        """Farm being asked about; if none is said, the one of the order in progress."""
         texto = getattr(self, "_granja_consulta", "")
         if not texto:
             pedido = (self.chatGPTResponse["ModelParms"].get("Pedido") or [{}])[0]
@@ -3320,39 +2713,6 @@ class PedidoPiensoAgent:
         )
 
 
-    # ------------------------------------------------------------------
-    # Pedidos programados: se confirman ahora y se crean a su hora
-    # (PedidoPienso/programados.py y el planificador de app.py).
-    # ------------------------------------------------------------------
-    def _programar(self, parms, trozos):
-        momento, error = programados.interpretar(parms.get("Programado"))
-        if error:
-            parms["Estado"] = "PP_CAPTURE"
-            parms["Validado"] = "No"
-            self.set_message(error)
-            return
-        # Si la entrega es la automática, se recalcula cuando se cree de verdad.
-        fecha_auto = all(t.get("FechaPedido") == fecha_entrega(None, ahora=momento) for t in trozos)
-        try:
-            programado_id = programados.programar(trozos, momento, fecha_auto)
-        except Exception as exc:
-            self.log("no se pudo programar el pedido: %s", exc)
-            parms["Estado"] = "PP_CONFIRM"
-            self.set_message("No he podido programar el pedido. ¿Lo intento otra vez?", "No he podido programarlo.")
-            return
-        kilos = sum(_parse_kilos(r.get("Kilos")) or 0 for t in trozos for l in t["Lineas"] for r in l["LineasPienso"])
-        nombre = self._nombre_granja(trozos[0]["Granja"])
-        cuando = _cuando(momento)
-        self.set_message(
-            f"Programado (n.º {programado_id}): {_fmt_kg(kilos)} kg para {nombre}. "
-            f"Lo crearé el {cuando} si sigue siendo válido.",
-            f"Programado para el {cuando}.",
-        )
-        parms["Pedido"] = []
-        parms["Validado"] = "No"
-        parms["Programado"] = ""
-        parms["Estado"] = "PP_WAITING_REQUEST"
-
     def _nombre_granja(self, granja):
         nombre = (getattr(self, "_nombres_granja", None) or {}).get(granja)
         if nombre:
@@ -3364,575 +2724,9 @@ class PedidoPiensoAgent:
         except Exception:
             return f"la granja {granja}"
 
-    def _describir_programado(self, fila):
-        momento = datetime.strptime(fila["ejecutar"], programados.FORMATO)
-        return f"n.º {fila['id']}, {self._nombre_granja(fila['granja'])}, {_fmt_kg(fila['kilos'])} kg, el {_cuando(momento)}"
-
-    def _info_programados(self):
-        pendientes = programados.listar(estado="pendiente")
-        partes = []
-        if pendientes:
-            n = len(pendientes)
-            partes.append(
-                f"Tienes {n} pedido{'s' if n > 1 else ''} programado{'s' if n > 1 else ''}: "
-                + "; ".join(self._describir_programado(f) for f in pendientes[:5]) + "."
-            )
-        for fila in programados.recientes(limit=3):
-            if fila["estado"] == "creado":
-                partes.append(f"El n.º {fila['id']} ya se creó: pedido {fila['resultado']}.")
-            elif fila["estado"] == "fallido":
-                partes.append(f"El n.º {fila['id']} no se pudo crear: {fila['resultado']}")
-        if not partes:
-            return "No tienes pedidos programados.", "No tienes pedidos programados."
-        voz = f"Tienes {len(pendientes)} programados." if pendientes else "No tienes pedidos pendientes."
-        return " ".join(partes), voz
-
-    def _cancelar_programado(self):
-        pendientes = programados.listar(estado="pendiente")
-        if not pendientes:
-            return "No tienes pedidos programados.", "No tienes pedidos programados."
-        elegido = None
-        numero = re.sub(r"\D", "", getattr(self, "_programado_id", "") or "")
-        if numero:
-            elegido = next((f for f in pendientes if f["id"] == int(numero)), None)
-            if elegido is None:
-                return f"No tengo ningún programado con el n.º {numero}.", "No encuentro ese programado."
-        else:
-            granja, _ = self._granja_para_consulta(obligatoria=False, usar_ubicacion=False)
-            candidatos = [f for f in pendientes if not granja or f["granja"] == granja]
-            if len(candidatos) == 1:
-                elegido = candidatos[0]
-            elif not candidatos:
-                return "No hay pedidos programados para esa granja.", "No hay programados para esa granja."
-            else:
-                lista = "; ".join(self._describir_programado(f) for f in candidatos[:5])
-                return f"¿Cuál cancelo? {lista}. Dime el número.", "¿Cuál cancelo? Dime el número."
-        if programados.cancelar(elegido["id"]):
-            return f"Cancelado el programado {self._describir_programado(elegido)}.", "Programado cancelado."
-        return "Ese programado ya no estaba pendiente.", "Ya no estaba pendiente."
-
-
-    # ------------------------------------------------------------------
-    # Libro sanitario y previsión de consumo (funcionalidad adicional).
-    # Datos sanitarios en la base local (PedidoPienso/sanidad.py); consumo con
-    # los datos reales de Brain (PedidoPienso/consumo.py). No tocan el pedido.
-    # ------------------------------------------------------------------
-    def _libro_sanitario(self, estado):
-        obligatoria = estado != "PP_INFO_SANIDAD"
-        granja, aviso = self._granja_para_consulta(obligatoria=obligatoria)
-        if aviso:
-            return aviso, aviso
-        if estado == "PP_INFO_SANIDAD" and not granja:
-            return self._sanidad_general()
-        if estado == "PP_INFO_CONSUMO":
-            return self._consumo(granja)
-        nombre = self._nombre_granja(granja)
-        lote, animales = self._lote_activo(granja)
-        if estado == "PP_SANIDAD_CERRAR":
-            n = sanidad.cerrar_incidencias(granja)
-            if not n:
-                return f"{nombre} no tenía incidencias abiertas.", "No había incidencias abiertas."
-            if n == 1:
-                return f"Cerrada la incidencia de {nombre}.", "Incidencia cerrada."
-            return f"Cerradas {n} incidencias de {nombre}.", "Incidencias cerradas."
-        if estado == "PP_INFO_SANIDAD":
-            return self._sanidad_granja(granja, nombre, lote, animales)
-        if not lote:
-            return f"{nombre} no tiene lote activo: no puedo apuntarlo.", "No hay lote activo."
-        datos = getattr(self, "_sanidad", {}) or {}
-        if estado == "PP_SANIDAD_BAJAS":
-            return self._apuntar_bajas(granja, nombre, lote, animales, datos)
-        return self._apuntar_incidencia(granja, nombre, lote, animales, datos)
-
-    def _lote_activo(self, granja):
-        lotes = self.brain_api["get_farm_lots"](granja).get("lots") or []
-        activo = next((l for l in lotes if isinstance(l, dict) and l.get("Estado") is True), None)
-        if not activo:
-            return None, 0
-        return _texto(activo.get("Lote")), int(activo.get("Cantidad") or 0)
-
-    def _apuntar_incidencia(self, granja, nombre, lote, animales, datos):
-        descripcion = _texto(datos.get("Sintomas")) or self.userMessageText
-        afectados = sanidad._entero(datos.get("Afectados"))
-        _, sintomas, enfermedades = sanidad.registrar_incidencia(granja, lote, descripcion, afectados)
-        quienes = f"{afectados} " if afectados else ""
-        cuota = f" ({sanidad.pct(100.0 * afectados / animales)} del lote)" if afectados and animales else ""
-        if not sintomas:
-            return (
-                f"Apuntado en {nombre}, lote {lote}{cuota}. No reconozco los síntomas: si empeoran, "
-                f"avisa al veterinario.",
-                "Apuntado. Si empeoran, avisa al veterinario.",
-            )
-        lista = ", ".join(sanidad.NOMBRE_SINTOMA[s] for s in sintomas)
-        texto = f"Apuntado en {nombre}: {quienes}con {lista}{cuota}."
-        if enfermedades:
-            nombres = " o ".join(e["nombre"] for e in enfermedades)
-            primera = enfermedades[0]
-            texto += f" Podría ser {nombres}. {primera['accion']}"
-            voz = f"Apuntado. Podría ser {enfermedades[0]['nombre']}. {primera['accion']}"
-        else:
-            voz = "Apuntado. Avisa al veterinario."
-        return f"{texto} {sanidad.AVISO}", voz
-
-    def _apuntar_bajas(self, granja, nombre, lote, animales, datos):
-        cantidad = sanidad._entero(datos.get("Bajas")) or sanidad._entero(self.userMessageText)
-        if not cantidad or cantidad <= 0:
-            return "¿Cuántas bajas apunto?", "¿Cuántas bajas?"
-        sanidad.registrar_bajas(granja, lote, cantidad, _texto(datos.get("Causa")))
-        total, pct_lote, semana, pct_semana, alerta = sanidad.resumen_bajas(granja, lote, animales)
-        texto = (
-            f"Apuntadas {cantidad} baja{'s' if cantidad > 1 else ''} en {nombre}. "
-            f"El lote {lote} lleva {total} ({sanidad.pct(pct_lote)} de {animales})."
-        )
-        if alerta:
-            texto += f" Está por encima de lo normal ({semana} esta semana): avisa al veterinario."
-            voz = f"Apuntadas. Llevan {total}, por encima de lo normal. Avisa al veterinario."
-        else:
-            texto += " Dentro de lo normal."
-            voz = f"Apuntadas. Llevan {total}, dentro de lo normal."
-        return texto, voz
-
-    def _sanidad_granja(self, granja, nombre, lote, animales):
-        abiertas = sanidad.incidencias_abiertas(granja)
-        partes = []
-        if abiertas:
-            ultima = abiertas[0]
-            sintomas = ", ".join(sanidad.NOMBRE_SINTOMA[s] for s in ultima["sintomas"].split(",") if s)
-            partes.append(
-                f"{len(abiertas)} incidencia{'s' if len(abiertas) > 1 else ''} abierta{'s' if len(abiertas) > 1 else ''};"
-                f" la última, {sintomas or 'sin síntomas claros'} ({ultima['fecha'][5:16].replace('-', '/', 1)})."
-            )
-        else:
-            partes.append("Sin incidencias abiertas.")
-        if lote:
-            total, pct_lote, _, _, alerta = sanidad.resumen_bajas(granja, lote, animales)
-            partes.append(
-                f"Lote {lote}: {total} bajas apuntadas ({sanidad.pct(pct_lote)})"
-                + (", por encima de lo normal." if alerta else ".")
-            )
-        voz = f"{nombre}: {len(abiertas)} incidencias abiertas." if abiertas else f"{nombre}: sin incidencias."
-        return f"{nombre}: " + " ".join(partes), voz
-
-    def _sanidad_general(self):
-        abiertas = sanidad.incidencias_abiertas()
-        if not abiertas:
-            return "No hay incidencias sanitarias abiertas en ninguna granja.", "No hay incidencias abiertas."
-        por_granja = {}
-        for inc in abiertas:
-            por_granja.setdefault(inc["granja"], []).append(inc)
-        partes = [f"{self._nombre_granja(g)} ({len(v)})" for g, v in por_granja.items()]
-        return (
-            f"Hay incidencias abiertas en {', '.join(partes)}.",
-            f"Hay incidencias en {len(por_granja)} granja{'s' if len(por_granja) > 1 else ''}.",
-        )
-
-    def _consumo(self, granja):
-        nombre = self._nombre_granja(granja)
-        datos = consumo.calcular(self.brain_api, granja)
-        if not datos:
-            return f"{nombre} no tiene lote activo.", "No tiene lote activo."
-        vivos = datos["vivos"]
-        bajas = f" ({datos['bajas']} bajas apuntadas)" if datos["bajas"] else ""
-        texto = f"{nombre}: {vivos} animales{bajas}, {datos['dias']} días desde la entrada."
-        if "kg_animal" not in datos:
-            if datos["tipo"] == "MADRES":
-                return texto + " Las granjas de madres no tienen previsión por etapas.", f"{nombre}: {vivos} madres."
-            return texto + " No hay datos de consumo.", texto
-        kg_dia = f"{datos['kg_animal_dia']:.2f}".replace(".", ",")
-        kg_animal = f"{datos['kg_animal']:.1f}".replace(".", ",")
-        texto += (
-            f" Han comido {_fmt_kg(datos['real_total'])} kg: {kg_animal} kg por animal ({kg_dia} kg al día)."
-        )
-        if datos["dias_etapa"] is not None:
-            texto += (
-                f" Etapa {datos['etapa']}: faltan {_fmt_kg(datos['pendiente_etapa'])} kg, unos {datos['dias_etapa']}"
-                f" días a este ritmo"
-            )
-            texto += f"; después toca {datos['pienso_siguiente']}." if datos["pienso_siguiente"] else "."
-        texto += " Estimación a ritmo medio."
-        voz = f"{kg_animal} kilos por animal. Etapa {datos['etapa']}, unos {datos['dias_etapa']} días para acabarla."
-        return texto, voz
-
-
-    # ------------------------------------------------------------------
-    # Alertas de tiempo (Open-Meteo) y parte del día (funcionalidades adicionales).
-    # ------------------------------------------------------------------
-    def _granjas_vigentes(self):
-        return [f for f in self.brain_api["get_farms"]().get("farms") or [] if f.get("Vigente") is not False]
-
-    def _alertas_tiempo(self, farms, dias):
-        """{granja: [alertas]}. Una sola llamada a Open-Meteo para todas las localidades."""
-        try:
-            tiempo.precargar([f.get("Localidad") for f in farms])
-        except Exception as exc:
-            self.log("tiempo no disponible: %s", exc)
-        salida = {}
-        for farm in farms:
-            try:
-                salida[farm["Granja"]] = tiempo.alertas_granja(farm.get("Localidad"), dias)
-            except Exception as exc:
-                self.log("tiempo %s no disponible: %s", farm.get("Localidad"), exc)
-                salida[farm["Granja"]] = None
-        return salida
-
-    def _info_tiempo(self):
-        dias = 7 if "semana" in normalize(self.userMessageText) else 3
-        periodo = "esta semana" if dias == 7 else "los próximos 3 días"
-        granja, _ = self._granja_para_consulta(obligatoria=False)
-        if granja:
-            farm = self.brain_api["get_farm"](granja).get("farm") or {}
-            nombre = _texto(farm.get("Nombre")) or granja
-            lugar = _texto(farm.get("Localidad")).title()
-            try:
-                dias_prev = tiempo.prevision(farm.get("Localidad"), dias)
-                alertas = tiempo.alertas_granja(farm.get("Localidad"), dias)
-            except Exception as exc:
-                self.log("tiempo no disponible: %s", exc)
-                return "No he podido consultar el tiempo ahora.", "No he podido consultar el tiempo."
-            if not dias_prev:
-                return f"No tengo previsión para {lugar}.", "No tengo previsión."
-            manana = dias_prev[1] if len(dias_prev) > 1 else dias_prev[0]
-            base = f"{nombre} ({lugar}): mañana entre {round(manana['tmin'])} y {round(manana['tmax'])} °C."
-            if not alertas:
-                return f"{base} Sin riesgo de calor ni de frío en {periodo}.", f"{nombre}: sin riesgo de tiempo."
-            frases = "; ".join(tiempo.frase_alerta(a) for a in alertas[:3])
-            return f"{base} Ojo: {frases}.", f"{nombre}: {tiempo.frase_alerta(alertas[0])}."
-        farms = self._granjas_vigentes()
-        por_granja = self._alertas_tiempo(farms, dias)
-        if all(v is None for v in por_granja.values()):
-            return "No he podido consultar el tiempo ahora.", "No he podido consultar el tiempo."
-        texto, voz = self._resumen_alertas(farms, por_granja)
-        if not texto:
-            return f"Sin riesgo de calor ni de frío en ninguna granja {periodo}.", "Sin riesgo de tiempo."
-        return texto, voz
-
-    def _resumen_alertas(self, farms, por_granja, maximo=3):
-        """Agrupa por riesgo y día: «Mañana helada en El Encinar (Segovia) y …»."""
-        grupos = {}
-        for farm in farms:
-            for a in por_granja.get(farm["Granja"]) or []:
-                clave = (a["fecha"], a["tipo"], a["cuando"])
-                grupos.setdefault(clave, []).append(f"{farm.get('Nombre')} ({_texto(farm.get('Localidad')).title()})")
-        if not grupos:
-            return None, None
-        frases = []
-        for (fecha, tipo, cuando), sitios in sorted(grupos.items())[:maximo]:
-            que = {"calor": "calor", "helada": "helada", "frio": "frío"}[tipo]
-            lista = ", ".join(sitios[:3]) + (f" y {len(sitios) - 3} más" if len(sitios) > 3 else "")
-            frases.append(f"{cuando.capitalize()} {que} en {lista}: {tiempo.CONSEJO[tipo]}.")
-        primero = sorted(grupos)[0]
-        voz = f"{primero[2].capitalize()} {'helada' if primero[1] == 'helada' else primero[1]} en {len(grupos[primero])} granjas."
-        return " ".join(frases), voz
-
-    def _parte_del_dia(self):
-        """Resumen corto de todo: sanidad, tiempo, programados y pedidos de hoy."""
-        partes, voz = [], []
-        farms = []
-        try:
-            farms = self._granjas_vigentes()
-        except Exception as exc:
-            self.log("parte: granjas no disponibles: %s", exc)
-
-        # Sanidad: incidencias abiertas y bajas por encima de lo normal.
-        try:
-            abiertas = sanidad.incidencias_abiertas()
-            con_alerta = []
-            for farm in farms:
-                lote, animales = self._lote_activo(farm["Granja"])
-                if lote and sanidad.resumen_bajas(farm["Granja"], lote, animales)[4]:
-                    con_alerta.append(farm.get("Nombre"))
-            if abiertas:
-                nombres = sorted({self._nombre_granja(i["granja"]) for i in abiertas})
-                partes.append(f"Sanidad: {len(abiertas)} incidencia{'s' if len(abiertas) > 1 else ''} abierta{'s' if len(abiertas) > 1 else ''} ({', '.join(nombres)}).")
-                voz.append(f"{len(abiertas)} incidencias abiertas")
-            if con_alerta:
-                partes.append(f"Bajas por encima de lo normal en {', '.join(con_alerta)}.")
-                voz.append("bajas altas")
-            if not abiertas and not con_alerta:
-                partes.append("Sanidad: sin incidencias.")
-        except Exception as exc:
-            self.log("parte: sanidad no disponible: %s", exc)
-
-        # Tiempo: alertas de hoy y mañana.
-        if farms:
-            por_granja = self._alertas_tiempo(farms, 2)
-            if any(v is not None for v in por_granja.values()):
-                texto, voz_tiempo = self._resumen_alertas(farms, por_granja, maximo=2)
-                partes.append(f"Tiempo: {texto}" if texto else "Tiempo: sin riesgo hoy ni mañana.")
-                if voz_tiempo:
-                    voz.append(voz_tiempo.rstrip(".").lower())
-
-        # Personal presente (fichajes simulados de Tempo).
-        if farms:
-            try:
-                gente = presencia.presentes(farms)
-                if gente:
-                    n_granjas = len({p["granja"] for p in gente})
-                    partes.append(f"Personal: {len(gente)} persona{'s' if len(gente) > 1 else ''} en {n_granjas} granja{'s' if n_granjas > 1 else ''}.")
-            except Exception as exc:
-                self.log("parte: presencia no disponible: %s", exc)
-
-        # Pedidos programados pendientes.
-        try:
-            pendientes = programados.listar(estado="pendiente")
-            if pendientes:
-                siguiente = datetime.strptime(pendientes[0]["ejecutar"], programados.FORMATO)
-                partes.append(
-                    f"{len(pendientes)} pedido{'s' if len(pendientes) > 1 else ''} programado{'s' if len(pendientes) > 1 else ''};"
-                    f" el próximo, {self._nombre_granja(pendientes[0]['granja'])} el {_cuando(siguiente)}."
-                )
-                voz.append(f"{len(pendientes)} programados")
-        except Exception as exc:
-            self.log("parte: programados no disponibles: %s", exc)
-
-        # Pedidos creados hoy (registro del panel).
-        try:
-            from dashboard import store
-
-            hoy = datetime.now().strftime("%Y-%m-%d")
-            de_hoy = [p for p in store.list_pedidos() if str(p.get("creado", "")).startswith(hoy)]
-            if de_hoy:
-                kilos = sum(p.get("kilos_totales") or 0 for p in de_hoy)
-                if len(de_hoy) == 1:
-                    partes.append(f"Hoy se ha creado 1 pedido ({_fmt_kg(kilos)} kg).")
-                else:
-                    partes.append(f"Hoy se han creado {len(de_hoy)} pedidos ({_fmt_kg(kilos)} kg).")
-        except Exception as exc:
-            self.log("parte: pedidos no disponibles: %s", exc)
-
-        if not partes:
-            return "No he podido preparar el parte ahora.", "No he podido preparar el parte."
-        resumen_voz = ("Informe: " + ", ".join(voz) + ".") if voz else "Todo en orden."
-        return "Informe de las granjas. " + " ".join(partes), resumen_voz
-
-    # ------------------------------------------------------------------
-    # Recomendaciones y avisos (funcionalidad adicional). Solo sugieren: nunca crean nada.
-    # ------------------------------------------------------------------
-    def _avisos_y_recomendaciones(self, estado):
-        """«¿Qué alertas hay?» (estado de cada granja), «¿qué alerta hay en X?» (estado y
-        descripción) y «¿qué me recomiendas?» (qué hacer; tras una alerta, de esa granja)."""
-        avisos = estado == "PP_INFO_AVISOS"
-        parms = self.chatGPTResponse["ModelParms"]
-        granja = None
-        if getattr(self, "_granja_consulta", ""):  # solo la granja que nombra, no la del pedido en curso
-            granja, aviso = self._granja_para_consulta(obligatoria=False)
-            if aviso:
-                return aviso, aviso
-        elif not avisos:
-            granja = parms.get("UltimaGranja") or None
-        try:
-            hallazgos = recomendaciones.analizar(
-                recomendaciones.reunir(self.brain_api, log=self.log), proponer=None if avisos else self._proponer_pedido
-            )
-        except Exception as exc:
-            self.log("recomendaciones no disponibles: %s", exc)
-            return "No he podido preparar las alertas ahora.", "No he podido preparar las alertas."
-        if avisos:
-            if granja:
-                parms["UltimaGranja"] = granja
-            else:
-                parms.pop("UltimaGranja", None)  # alertas generales: la recomendación vuelve a ser general
-        if not granja:
-            return recomendaciones.avisos(hallazgos) if avisos else recomendaciones.recomendaciones(hallazgos)
-        elegido = next((h for h in hallazgos if h["granja"] == granja), None)
-        if not elegido:
-            return f"{self._nombre_granja(granja)} no está entre las granjas vigentes.", "No está entre las vigentes."
-        return recomendaciones.aviso_granja(elegido) if avisos else recomendaciones.recomendacion_granja(elegido)
-
-    def _proponer_pedido(self, ficha):
-        """Pedido sugerido para una granja con poco stock, ya validado; None si no hay uno razonable."""
-        stock_granja, cons = ficha["stock"], ficha["consumo"]
-        if not stock_granja or not cons:
-            return None
-        try:
-            opciones = self.piensosPermitidos(ficha["granja"])
-        except Exception as exc:
-            self.log("recomendaciones: sin opciones para %s: %s", ficha["granja"], exc)
-            return None
-        if not opciones:
-            return None
-        libres = {n["silo"]: n["capacidad"] - n["kg"] for n in stock_granja["silos"]}
-        if opciones["tipo"] == "ENGORDE":
-            if not opciones["piensos"]:
-                return None
-            pienso, max_kg = opciones["piensos"][0]  # el principal de la etapa actual
-            silo = max(libres, key=libres.get)  # el silo con más hueco
-            tope = min(max_kg, KILOS_MAXIMO_PEDIDO, libres[silo])
-        else:
-            nivel = {n["silo"]: n["pct"] for n in stock_granja["silos"]}
-            candidatos = [(str(s), p) for s, p in opciones["silos"] if str(s) in libres]
-            if not candidatos:
-                return None
-            silo, pienso = min(candidatos, key=lambda sp: nivel[sp[0]])  # el silo más vacío
-            tope = min(KILOS_MAXIMO_PEDIDO, libres[silo])
-        kilos = stock.redondear_kilos(tope)
-        if kilos < KILOS_MINIMO_PEDIDO:
-            return None
-        candidato = {
-            "Granja": ficha["granja"], "FechaPedido": "", "LoteGranja": cons["lote"],
-            "Lineas": [{"Pienso": pienso, "LineasPienso": [{"Kilos": str(kilos), "Silo": silo}]}],
-            "Observaciones": "",
-        }
-        if not self.validatePedido(candidato).get("ok"):
-            return None
-        return {"granja": ficha["granja"], "pienso": pienso, "kilos": kilos, "silo": silo}
-
-
-    # ------------------------------------------------------------------
-    # Personas presentes (réplica simulada de los fichajes de Tempo).
-    # ------------------------------------------------------------------
-    @staticmethod
-    def _hora(fecha_hora):
-        """«2026-11-28 07:38:00» -> «7:38»; si no es de hoy, «ayer a las 22:09»."""
-        cuando = datetime.strptime(fecha_hora, presencia.FORMATO)
-        hora = f"{cuando.hour}:{cuando.minute:02d}"
-        return hora if cuando.date() == datetime.now().date() else f"ayer a las {hora}"
-
-    def _info_presentes(self):
-        farms = self._granjas_vigentes()
-        granja, _ = self._granja_para_consulta(obligatoria=False)
-        gente = presencia.presentes(farms, granja)
-        if granja:
-            nombre = self._nombre_granja(granja)
-            if not gente:
-                return f"Ahora no hay nadie fichado en {nombre}.", f"No hay nadie en {nombre}."
-            lista = [f"{p['nombre']} ({presencia.nombre_corto_puesto(p['puesto'])}, desde las {self._hora(p['desde'])})" for p in gente]
-            texto = f"En {nombre} hay {len(gente)} persona{'s' if len(gente) > 1 else ''}: " + self._enumerar(lista) + "."
-            voz = f"En {nombre} hay {len(gente)}: " + self._enumerar([p["nombre"] for p in gente]) + "."
-            return texto, voz
-        if not gente:
-            return "Ahora no hay nadie fichado en ninguna granja.", "No hay nadie fichado."
-        por_granja = {}
-        for p in gente:
-            por_granja.setdefault(p["granja"], []).append(p)
-        resumen = ", ".join(f"{self._nombre_granja(g)} {len(v)}" for g, v in por_granja.items())
-        texto = f"Ahora hay {len(gente)} persona{'s' if len(gente) > 1 else ''} en {len(por_granja)} granja{'s' if len(por_granja) > 1 else ''}: {resumen}."
-        vets = [p for p in gente if "veterinario" in p["puesto"].lower()]
-        if vets:
-            texto += " Servicio veterinario: " + self._enumerar([f"{v['nombre']} en {self._nombre_granja(v['granja'])}" for v in vets]) + "."
-        return texto, f"Hay {len(gente)} personas en {len(por_granja)} granjas."
-
-    @staticmethod
-    def _enumerar(cosas):
-        cosas = list(cosas)
-        return cosas[0] if len(cosas) == 1 else ", ".join(cosas[:-1]) + " y " + cosas[-1]
-
-
-    # ------------------------------------------------------------------
-    # Mensajes a otros trabajadores (simulado, sobre la réplica de Tempo).
-    # ------------------------------------------------------------------
-    def _enviar_mensaje(self):
-        datos = getattr(self, "_mensaje", {}) or {}
-        texto_msj = mensajes.limpiar_texto(datos.get("Texto"))
-        if not texto_msj:
-            return "¿Qué mensaje le envío?", "¿Qué le digo?"
-        farms = self._granjas_vigentes()
-        granja, _ = self._granja_para_consulta(obligatoria=False)
-        para = _texto(datos.get("Para"))
-        dest, aclaracion = mensajes.destinatarios(farms, para, _texto(datos.get("Rol")), granja)
-        if aclaracion:
-            return aclaracion, aclaracion
-        enviados = mensajes.enviar(farms, dest, texto_msj, granja)
-        if len(enviados) == 1:
-            m = enviados[0]
-            texto = f"Enviado a {m['destinatario']}: «{texto_msj}»."
-            if m["estado"] == "entregado":
-                lugar = self._nombre_granja(m["granja"]) if m["granja"] else "la granja"
-                texto += f" Ya lo tiene: está en {lugar} desde las {self._hora(m['desde'])}."
-                voz = f"Enviado. {m['destinatario']} ya lo tiene."
-            else:
-                texto += " No ha fichado; se lo entregaré cuando entre."
-                voz = f"Enviado. {m['destinatario']} lo recibirá al fichar."
-            return texto, voz
-        nombres = self._enumerar([m["destinatario"] for m in enviados])
-        lugar = f" en {self._nombre_granja(granja)}" if granja else ""
-        return f"Enviado a {len(enviados)} personas{lugar} ({nombres}): «{texto_msj}».", f"Enviado a {len(enviados)} personas."
-
-    def _info_mensajes(self):
-        farms = self._granjas_vigentes()
-        para = _texto((getattr(self, "_mensaje", {}) or {}).get("Para"))
-        if para:
-            ultimo, encajan = mensajes.ultimo_a(farms, para)
-            if len(encajan) != 1:
-                return f"No sé a quién te refieres con «{para}».", "No sé a quién te refieres."
-            nombre = encajan[0]["nombre"]
-            if not ultimo:
-                return f"No le has enviado ningún mensaje a {nombre}.", f"No le has escrito a {nombre}."
-            if ultimo["estado"] == "entregado":
-                return (f"Sí: {nombre} lo recibió a las {self._hora(ultimo['entregado'])} («{ultimo['texto']}»).",
-                        f"Sí, {nombre} lo recibió.")
-            return (f"Aún no: {nombre} no ha fichado desde que se lo enviaste («{ultimo['texto']}»). Se lo daré al entrar.",
-                    f"Aún no, {nombre} no ha fichado.")
-        lista = mensajes.listar(farms, limite=50)
-        hoy = datetime.now().strftime("%Y-%m-%d")
-        de_hoy = [m for m in lista if m["creado"].startswith(hoy)]
-        if not de_hoy:
-            return "Hoy no has enviado mensajes.", "Hoy no has enviado mensajes."
-        pendientes = [m for m in de_hoy if m["estado"] == "pendiente"]
-        texto = f"Hoy has enviado {len(de_hoy)} mensaje{'s' if len(de_hoy) > 1 else ''}: {len(de_hoy) - len(pendientes)} entregado{'s' if len(de_hoy) - len(pendientes) != 1 else ''}"
-        if pendientes:
-            texto += f" y {len(pendientes)} pendiente{'s' if len(pendientes) > 1 else ''} ({self._enumerar(sorted({m['destinatario'] for m in pendientes}))})"
-        return texto + ".", f"{len(de_hoy)} mensajes, {len(pendientes)} pendientes."
-
-
-    # ------------------------------------------------------------------
-    # Ubicación por fichajes: el reloj sabe en qué granja está quien lo lleva.
-    # ------------------------------------------------------------------
-    def _mi_ubicacion(self):
-        """{"granja", "desde", "empleado"} según los fichajes, o None. Se calcula una vez por turno."""
-        if not hasattr(self, "_ubicacion_cache"):
-            try:
-                self._ubicacion_cache = presencia.ubicacion(self.payload.get("device_id"), self._granjas_vigentes())
-            except Exception as exc:
-                self.log("ubicación no disponible: %s", exc)
-                self._ubicacion_cache = None
-        return self._ubicacion_cache
-
-    def _fichar(self):
-        farms = self._granjas_vigentes()
-        yo = presencia.empleado_del_reloj(self.payload.get("device_id"), farms)
-        if not yo:
-            return "Este reloj no está asignado a nadie en el sistema de fichajes.", "El reloj no tiene a nadie asignado."
-        datos = getattr(self, "_fichaje", {}) or {}
-        tipo = normalize(datos.get("Tipo") or "")
-        if not tipo:
-            tipo = "salida" if re.search(r"\b(salida|me voy|salgo|me marcho)\b", normalize(self.userMessageText)) else "entrada"
-        ahora = datetime.now()
-        nombre_persona = yo["nombre"].split()[0]
-        if tipo.startswith("salida"):
-            ubic = self._mi_ubicacion()
-            if not ubic:
-                return f"{nombre_persona}, no te consta ninguna entrada fichada.", "No tienes ninguna entrada fichada."
-            presencia.fichar(yo["id"], ubic["granja"], "S", ahora)
-            self._ubicacion_cache = None
-            lugar = self._nombre_granja(ubic["granja"])
-            return f"Salida fichada de {lugar} a las {ahora:%H:%M}, {nombre_persona}.", f"Salida fichada de {lugar}."
-        granja = _texto(getattr(self, "_granja_consulta", ""))
-        if not granja:
-            return "¿En qué granja ficho la entrada?", "¿En qué granja?"
-        farms_todas = self.brain_api["get_farms"](vigente_only=False).get("farms") or []
-        res = match_granja(granja, farms_todas)
-        if res["status"] != "ok":
-            return f"No encuentro la granja «{granja}».", "No encuentro esa granja."
-        presencia.fichar(yo["id"], res["value"], "E", ahora)
-        self._ubicacion_cache = None
-        lugar = self._nombre_granja(res["value"])
-        return (f"Entrada fichada en {lugar} a las {ahora:%H:%M}, {nombre_persona}. "
-                f"Ya no hace falta que me digas la granja.", f"Entrada fichada en {lugar}.")
-
-    def _info_ubicacion(self):
-        ubic = self._mi_ubicacion()
-        yo = presencia.empleado_del_reloj(self.payload.get("device_id"), self._granjas_vigentes())
-        quien = yo["nombre"].split()[0] if yo else ""
-        if not ubic:
-            return (f"No te ubico{', ' + quien if quien else ''}: no has fichado la entrada en ninguna granja. "
-                    "Dime «ficha mi entrada en …».", "No has fichado en ninguna granja.")
-        lugar = self._nombre_granja(ubic["granja"])
-        return (f"Estás en {lugar}{', ' + quien if quien else ''}: fichaste la entrada a las {self._hora(ubic['desde'])}.",
-                f"Estás en {lugar}.")
 
     def createPedido(self, pedido):
-        """Crea en Brain un pedido ya validado y normalizado (salida de validatePedido)."""
+        """Creates in Brain an already validated and normalised order (output of validatePedido)."""
         lines = [
             {"pienso": linea["Pienso"], "kilos": _kilos_salida(_parse_kilos(r["Kilos"])), "silo": r["Silo"]}
             for linea in pedido["Lineas"]
@@ -3945,14 +2739,14 @@ class PedidoPiensoAgent:
             lines=lines,
             observaciones=pedido.get("Observaciones", ""),
         )
-        # Dashboard: Brain no deja listar pedidos, así que apuntamos los que creamos.
-        # Si falla el registro, el pedido ya está creado en Brain: solo se avisa en el log.
+        # Dashboard: Brain does not let us list orders, so we record the ones we create.
+        # If recording fails the order is already created in Brain: only a log warning.
         try:
             from dashboard import store
             store.record_pedido(resultado, pedido)
         except Exception as exc:
             self.log("dashboard: no se pudo registrar el pedido: %s", exc)
-        # Stock simulado: se apunta la entrega solo después de que Brain acepte el pedido.
+        # Simulated stock: the delivery is recorded only after Brain accepts the order.
         try:
             for linea in lines:
                 stock.registrar_entrega(self.brain_api, pedido["Granja"], linea["silo"], linea["kilos"])
@@ -3961,7 +2755,7 @@ class PedidoPiensoAgent:
         return resultado
 
     def should_end_conversation_after_create(self, created_result):
-        # Seguimos dentro del agente por si quiere hacer otro pedido.
+        # Stay in the agent in case the user wants another order.
         return False
 
 
