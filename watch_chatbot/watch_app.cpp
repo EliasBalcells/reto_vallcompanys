@@ -20,7 +20,7 @@ const char *const DEVICE_ID = "raton13";
 
 const char *const DEFAULT_WIFI_SSID = "HackEPS13";
 const char *const DEFAULT_WIFI_PASS = "reto.vallcompanys13";
-const char *const SERVER_URL = "https://informaticaia.vallcompanys.es/ask";
+const char *const SERVER_URL = "https://7557-147-161-191-26.ngrok-free.app/ask";
 
 const char *const FIRMWARE_TAG = "AudioSD32";
 const char *const SPAIN_TZ = "CET-1CEST,M3.5.0/2,M10.5.0/3";
