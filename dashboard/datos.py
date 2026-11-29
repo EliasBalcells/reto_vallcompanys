@@ -11,13 +11,8 @@ import requests
 import config
 
 from common.brain_cache import cached_call
-from PedidoPienso.PedidoPiensoAgent import (
-    _entero,
-    _etapa_actual,
-    _limites_de_etapa,
-    _numero,
-    _texto,
-)
+from PedidoPienso.numeros import _entero, _numero, _texto
+from PedidoPienso.reglas import _etapa_actual, _limites_de_etapa
 
 TTL_SEGUNDOS = 60.0
 
