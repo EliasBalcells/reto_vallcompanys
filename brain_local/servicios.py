@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS recordatorios_local (
 def _conn():
     conn = db.conectar()
     conn.executescript(_SCHEMA)
+    columnas = {c[1] for c in conn.execute("PRAGMA table_info(recordatorios_local)")}
+    if "shown_at" not in columnas:  # tables created before the watch endpoints existed
+        conn.execute("ALTER TABLE recordatorios_local ADD COLUMN shown_at TEXT")
     return conn
 
 
@@ -58,7 +61,7 @@ def _recordatorio(fila):
     return {
         "reminder_id": str(fila["reminder_id"]), "device_id": fila["device_id"], "text": fila["text"] or "",
         "scheduled_at": fila["scheduled_at"], "tone": fila["tone"], "status": fila["status"],
-        "shown_at": None, "dismissed_at": fila["cancelled_at"],
+        "shown_at": fila["shown_at"], "dismissed_at": fila["cancelled_at"],
     }
 
 
@@ -109,3 +112,38 @@ def crear_api_recordatorios(device_id):
         return {"reminder": _recordatorio(fila)}
 
     return {"list_reminders": list_reminders, "create_reminder": create_reminder, "cancel_reminder": cancel_reminder}
+
+
+def recordatorio_vencido(device_id, ahora=None):
+    """Oldest pending reminder already due for this watch (what /watch/reminders/pending returns)."""
+    ahora = (ahora or datetime.now()).isoformat(timespec="seconds")
+    conn = _conn()
+    try:
+        fila = conn.execute(
+            "SELECT * FROM recordatorios_local WHERE device_id = ? AND status = 'pending' AND scheduled_at <= ?"
+            " ORDER BY scheduled_at LIMIT 1",
+            (device_id, ahora),
+        ).fetchone()
+    finally:
+        conn.close()
+    return _recordatorio(fila) if fila else None
+
+
+def marcar_recordatorio(device_id, reminder_id, accion):
+    """accion "shown" stamps shown_at; "dismiss" closes the reminder. True if it existed."""
+    try:
+        rid = int(reminder_id)
+    except (TypeError, ValueError):
+        return False
+    if accion == "shown":
+        sql = "UPDATE recordatorios_local SET shown_at = COALESCE(shown_at, ?) WHERE reminder_id = ? AND device_id = ?"
+    else:
+        sql = ("UPDATE recordatorios_local SET status = 'dismissed', cancelled_at = ?"
+               " WHERE reminder_id = ? AND device_id = ? AND status = 'pending'")
+    conn = _conn()
+    try:
+        cur = conn.execute(sql, (_ahora(), rid, device_id))
+        conn.commit()
+        return cur.rowcount == 1
+    finally:
+        conn.close()

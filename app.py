@@ -292,6 +292,12 @@ from dashboard.web import crear_blueprint  # noqa: E402
 
 app.register_blueprint(crear_blueprint(build_pedido_pienso_brain_api, logger))
 
+# Mini-Brain (only with BRAIN_FUENTE=local): /ask and /watch/reminders/* for the watch while Brain is down.
+if os.environ.get("BRAIN_FUENTE", "").lower() == "local":
+    from mini_brain import crear_blueprint as crear_mini_brain  # noqa: E402
+
+    app.register_blueprint(crear_mini_brain(handle_agent_request, DEVICE_ID, logger))
+
 
 @app.route("/health", methods=["GET"])
 def health():
@@ -340,7 +346,8 @@ if __name__ == "__main__":
         PUBLIC_ENDPOINT_URL,
     )
 
-    if AUTO_REGISTER_ON_STARTUP:
+    # With BRAIN_FUENTE=local Brain is down (mini-Brain serves the watch): nothing to register.
+    if AUTO_REGISTER_ON_STARTUP and os.environ.get("BRAIN_FUENTE", "").lower() != "local":
         try:
             register_agent()
         except Exception:
