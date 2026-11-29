@@ -187,6 +187,10 @@ def crear_blueprint(brain_api_factory, logger=None):
 
     @bp.route("/api/recordatorios", methods=["GET"])
     def api_recordatorios():
+        import os
+
+        if os.environ.get("BRAIN_FUENTE", "").lower() == "local":
+            return jsonify({"recordatorios": [], "aviso": "Modo local: los recordatorios viven en Brain."})
         try:
             return jsonify({"recordatorios": recordatorios_pendientes()})
         except Exception as exc:

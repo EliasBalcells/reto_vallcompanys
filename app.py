@@ -7,6 +7,7 @@ Run locally:
 """
 
 import logging
+import os
 from datetime import datetime
 from urllib.parse import urljoin
 
@@ -158,6 +159,11 @@ def cancel_reminder(reminder_id):
 
 
 def build_pedido_pienso_brain_api():
+    # BRAIN_FUENTE=local: read from the local Brain copy (e.g. Brain is down). Never creates orders.
+    if os.environ.get("BRAIN_FUENTE", "").lower() == "local":
+        from brain_local.db import api_modo_local
+
+        return api_modo_local()
     return {
         "get_farms": get_farms,
         "get_farm": get_farm,

@@ -218,6 +218,11 @@ Reglas del código: los comentarios y docstrings van en inglés, breves, y dicen
 escucha el usuario van en castellano. Cada funcionalidad nueva vive en su módulo y se enchufa al agente con un
 mixin, sin crecer `PedidoPiensoAgent.py`.
 
+## Datos de demostración y modo local
+
+- **Llenar el panel:** `python scripts/sembrar_datos_demo.py` siembra en las bases **locales** (no en Brain) 60 días de pedidos coherentes con cada granja, incidencias y bajas (El Robledal por encima del umbral), pedidos programados en varios estados y mensajes. Es repetible (semilla fija), cada ejecución sustituye la demo anterior, y `--limpiar` la borra. Los pedidos de demo tienen ids desde 5000.
+- **Brain caído:** `BRAIN_FUENTE=local python app.py` lee granjas, lotes, silos, programa y piensos de la copia local (`brain_local`). Sirve para ver el panel; no crea pedidos y no hay recordatorios (viven en Brain). El reloj sigue necesitando el LLM de Brain.
+
 ## Panel web de pedidos
 
 Con `app.py` en marcha, abre **http://127.0.0.1:5000/dashboard** (o la URL de ngrok + `/dashboard`).

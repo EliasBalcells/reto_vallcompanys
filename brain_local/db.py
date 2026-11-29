@@ -204,5 +204,15 @@ def api():
     }
 
 
+
+def api_modo_local():
+    """api() for BRAIN_FUENTE=local: same reads, but creating an order raises."""
+
+    def create_pedido_local(**_):
+        raise RuntimeError("Modo local (BRAIN_FUENTE=local): no se crean pedidos en Brain.")
+
+    return dict(api(), create_pedido=create_pedido_local)
+
+
 if __name__ == "__main__":
     print("Base construida en", construir())
