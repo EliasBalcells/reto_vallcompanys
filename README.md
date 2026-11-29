@@ -258,3 +258,13 @@ Las granjas dependen del reloj (`python scripts/prova_agent.py farms`).
 ## Limitaciones conocidas
 
 - El firmware del reloj ocupa el 96 % del espacio de programa (la plantilla original ya ocupaba el 95 %), con poco margen para funciones grandes.
+
+## Mini-Brain (si Brain está caído)
+
+Con `BRAIN_FUENTE=local` y `LLM_PROVIDER=anthropic` en `.env.local`, `app.py` también sirve al reloj:
+`/ask` (audio WAV → Whisper local → agente → `{"reply", "user_text"}`) y `/watch/reminders/*`.
+
+1. `.venv/bin/pip install -r requirements-mini-brain.txt` (Whisper; el modelo se descarga la primera vez).
+2. `.venv/bin/python app.py` y, en otra terminal, `cloudflared tunnel --url http://localhost:5000`.
+3. Poner `https://<url-del-tunel>/ask` en `SERVER_URL` (`watch_chatbot/watch_app.cpp`) y flashear el reloj.
+   No subas esa URL a git: cambia cada vez que se abre el túnel.
