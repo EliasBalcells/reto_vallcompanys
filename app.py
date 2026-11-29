@@ -261,7 +261,7 @@ def handle_agent_request(payload):
     return handle_generic_agent(selected_agent)
 
 
-# Dashboard web (mejora libre): ruta aparte, no cambia /agent ni el contrato con Brain.
+# Web dashboard (free extra): separate route, it does not change /agent nor the Brain contract.
 from dashboard.web import crear_blueprint  # noqa: E402
 
 app.register_blueprint(crear_blueprint(build_pedido_pienso_brain_api, logger))
@@ -320,7 +320,7 @@ if __name__ == "__main__":
         except Exception:
             logger.exception("Fallo el auto-registro al arrancar")
 
-    # Pedidos programados («hazlo mañana a las 8»): este hilo los crea a su hora.
+    # Scheduled orders («hazlo mañana a las 8»): this thread creates them at their time.
     from PedidoPienso.programados import iniciar_planificador
 
     iniciar_planificador(build_pedido_pienso_brain_api, logger)

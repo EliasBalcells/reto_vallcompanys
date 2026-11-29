@@ -193,6 +193,31 @@ Cada reloj está asociado a una persona de la réplica de Tempo (por defecto `ra
 - **Fichar por voz:** «ficha mi entrada en Can Rovira», «he llegado a Los Almendros», «ficha mi salida», «¿dónde estoy?».
 - Si no ha fichado la entrada, se pregunta la granja como siempre.
 
+## Estructura del código
+
+```
+app.py                      Flask: /agent, /register, /health (de la plantilla; solo unas líneas añadidas)
+PedidoPienso/
+  PedidoPiensoAgent.py      Agente: máquina de estados, validación de las reglas y contrato con el LLM
+  intenciones.py            Detectores de frases (salir, informe, alertas, presencia, mensajes, fichar)
+  numeros.py · fechas.py    Kilos hablados y parseo; fecha de entrega y días laborables
+  reglas.py                 Resultados de rechazo y límites de etapa
+  *_flow.py                 Funcionalidades opcionales como mixins del agente:
+                            programados, sanidad, tiempo (informe), recomendaciones, presencia/mensajes
+  desvio.py                 Frases que Brain manda a Recordatorios y responde PedidoPienso
+  sanidad · consumo · stock · tiempo · presencia · mensajes · programados · planificacion_silos
+                            Datos y lógica de cada funcionalidad (sin dependencia del agente)
+Recordatorios/              Agente de recordatorios (flujos de crear, cancelar y mover por separado)
+brain_local/                Copia local de Brain en SQLite + tablas propias con datos simulados
+common/brain_cache.py       Caché y precarga de las lecturas a Brain
+dashboard/ · dashboard-ui/  Backend del panel y su interfaz React
+tests/                      Tests de PedidoPienso, dashboard y funcionalidades
+```
+
+Reglas del código: los comentarios y docstrings van en inglés, breves, y dicen el porqué; los textos que ve o
+escucha el usuario van en castellano. Cada funcionalidad nueva vive en su módulo y se enchufa al agente con un
+mixin, sin crecer `PedidoPiensoAgent.py`.
+
 ## Panel web de pedidos
 
 Con `app.py` en marcha, abre **http://127.0.0.1:5000/dashboard** (o la URL de ngrok + `/dashboard`).

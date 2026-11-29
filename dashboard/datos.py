@@ -1,7 +1,7 @@
-"""Datos de las granjas para el dashboard (solo lectura de Brain).
+"""Farm data for the dashboard (read-only from Brain).
 
-Las lecturas pasan por la caché de common/brain_cache.py y se piden en
-paralelo: las 9 granjas una detrás de otra tardan unos 8 s.
+Reads go through the cache in common/brain_cache.py and are requested in
+parallel: the 9 farms one after another take about 8 s.
 """
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
@@ -47,7 +47,7 @@ def _resumen_granja(brain_api, farm):
         lotes = _leer(brain_api, "get_farm_lots", granja).get("lots") or []
         silos = _leer(brain_api, "get_farm_silos", granja).get("silos") or []
         programa = (_leer(brain_api, "get_farm_program", granja) or {}).get("program") or {}
-    except Exception as exc:  # una granja que falla no tumba el dashboard
+    except Exception as exc:  # a failing farm does not take the dashboard down
         resumen["error"] = str(exc)
         return resumen
 
@@ -102,7 +102,7 @@ def _resumen_granja(brain_api, farm):
 
 
 def resumen_granjas(brain_api):
-    """Una entrada por granja vigente, con lote, silos y etapas."""
+    """One entry per valid farm, with lot, silos and stages."""
     farms = _leer(brain_api, "get_farms").get("farms") or []
     farms = [f for f in farms if isinstance(f, dict) and f.get("Vigente") is True]
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -110,7 +110,7 @@ def resumen_granjas(brain_api):
 
 
 def recordatorios_pendientes(limite=50):
-    """Alarmas pendientes de este reloj, solo lectura. Brain las lista por device_id."""
+    """Pending alarms of this watch, read-only. Brain lists them by device_id."""
     respuesta = requests.get(
         config.BRAIN_BASE_URL.rstrip("/") + "/participant_api/reminders",
         params={"device_id": config.DEVICE_ID, "include_closed": 0, "limit": int(limite)},

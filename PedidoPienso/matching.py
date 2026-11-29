@@ -33,7 +33,6 @@ def normalize(text):
     text = re.sub(r"[^\w\s-]", " ", text, flags=re.UNICODE)
     text = re.sub(r"\s+", " ", text).strip()
 
-    words = text.split()
     joined = text
     for word, number in sorted(_TWENTIES.items(), key=lambda item: len(item[0]), reverse=True):
         joined = re.sub(r"\b" + re.escape(word) + r"\b", str(number), joined)

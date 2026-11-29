@@ -4,9 +4,9 @@ import { ArrowRight, Search, X } from "lucide-react";
 
 import { Badge, Panel, dayFmt, kg, nivelLabel, nivelTone, type DashboardData, type Hallazgo } from "./glassy-dashboard";
 
-/** Buscador del panel y recomendaciones de cada vista.
- * Las recomendaciones son las mismas que da el reloj («¿qué me recomiendas?»): salen de
- * /dashboard/api/recomendaciones y del plan de silos; aquí solo se ordenan y se filtran. */
+/** Panel search and the recommendations of each view.
+ * Recommendations are the same the watch gives («¿qué me recomiendas?»): they come from
+ * /dashboard/api/recomendaciones and the silo plan; here they are only sorted and filtered. */
 
 export type Vista = "command" | "trends" | "farms" | "silos" | "operations";
 type Tono = "teal" | "coral" | "ink";
@@ -18,10 +18,10 @@ const fechaCorta = (iso: string) => {
   return Number.isNaN(d.getTime()) ? iso : dayFmt.format(d);
 };
 
-/** Pasos de una granja; si el backend es anterior y no manda «pasos», las acciones solas. */
+/** Steps of a farm; if an older backend sends no «pasos», just the actions. */
 const pasosDe = (h: Hallazgo) => h.pasos ?? h.acciones.map(accion => ({ accion, razon: null }));
 
-/** Los datos de una sola granja: todas las vistas se filtran igual. */
+/** One farm's data: every view is filtered the same way. */
 export function filtrarPorGranja(data: DashboardData, granja: string): DashboardData {
   return {
     ...data,
@@ -38,7 +38,7 @@ export function filtrarPorGranja(data: DashboardData, granja: string): Dashboard
   };
 }
 
-/* ---------- Índice del buscador ---------- */
+/* ---------- Search index ---------- */
 
 type Tipo = "Recomendación" | "Granja" | "Silo" | "Sanidad" | "Pedido" | "Recordatorio" | "Persona" | "Mensaje";
 const ORDEN_TIPO: Tipo[] = ["Recomendación", "Granja", "Silo", "Sanidad", "Pedido", "Recordatorio", "Persona", "Mensaje"];
@@ -141,7 +141,7 @@ const ATAJOS = [
   { label: "Pedidos", consulta: "pedido" },
 ];
 
-/* ---------- Buscador ---------- */
+/* ---------- Search box ---------- */
 
 export function Buscador({ data, abrir }: { data: DashboardData; abrir: (r: Resultado) => void }) {
   const [consulta, setConsulta] = useState("");
@@ -154,7 +154,7 @@ export function Buscador({ data, abrir }: { data: DashboardData; abrir: (r: Resu
   const resultados = consulta.trim() ? buscar(todos, consulta).slice(0, 24)
     : todos.filter(r => r.tipo === "Recomendación").sort((a, b) => a.urgencia - b.urgencia).slice(0, 5);
 
-  // Ctrl+K o «/» desde cualquier parte del panel.
+  // Ctrl+K or «/» from anywhere in the panel.
   useEffect(() => {
     const atajo = (e: globalThis.KeyboardEvent) => {
       const escribiendo = e.target instanceof HTMLElement && e.target.closest("input, textarea, select");
@@ -221,9 +221,9 @@ export function Buscador({ data, abrir }: { data: DashboardData; abrir: (r: Resu
   </div>;
 }
 
-/* ---------- Foco en una granja ---------- */
+/* ---------- Focus on one farm ---------- */
 
-/** Cualquier nombre de granja del panel lleva a ella (filtra todas las vistas). */
+/** Any farm name in the panel leads to it (filters every view). */
 export const FocoContext = createContext<((granja: string) => void) | null>(null);
 
 export function GranjaLink({ granja, children }: { granja: string; children: ReactNode }) {
@@ -244,7 +244,7 @@ export function FocoGranja({ data, granja, quitar }: { data: DashboardData; gran
   </div>;
 }
 
-/* ---------- Recomendaciones de cada vista ---------- */
+/* ---------- Recommendations of each view ---------- */
 
 type Fila = { id: string; granja: string; nombre: string; nivel: string; etiqueta: string; tono: Tono; accion: string; razon: string | null; vista: Vista };
 
@@ -356,7 +356,7 @@ export const asistenteStyles = `
   .gd-recos-lista li { grid-template-columns: minmax(0, 1fr) auto; }
   .gd-recos-lista li > .gd-status { grid-column: 1 / -1; }
   .gd-buscador-campo kbd { display: none; }
-  /* Navegación en el móvil: nombres cortos en una fila que se desliza, sin solaparse. */
+  /* Phone navigation: short names in a scrollable row, no overlap. */
   .gd-sobrio .gd-dock-top { grid-column: 1 / -1; justify-self: stretch; }
   .gd-sobrio .gd-dock-top a { inline-size: auto; min-inline-size: 0; flex: none; white-space: nowrap; padding: 0 10px; }
   .gd-sobrio .gd-dock-top .gd-dock-text { display: none; }
