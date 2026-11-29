@@ -9,5 +9,6 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': path.resolve(__dirname, './src') } },
   build: { outDir: '../dashboard/static/glass', emptyOutDir: true },
-  server: { proxy: { '/dashboard/api': 'http://127.0.0.1:5000' } },
+  // PANEL_API: otro backend (p. ej. uno con la copia local de Brain si Brain no responde).
+  server: { proxy: { '/dashboard/api': process.env.PANEL_API ?? 'http://127.0.0.1:5000' } },
 })
