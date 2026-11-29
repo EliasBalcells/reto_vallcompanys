@@ -45,6 +45,11 @@ def crear_blueprint(brain_api_factory, logger=None):
             fila.pop("pedidos", None)  # the detail is not needed in the panel
         return jsonify({"pedidos": store.list_pedidos(), "programados": prog})
 
+    @bp.route("/api/pedidos/version", methods=["GET"])
+    def api_pedidos_version():
+        """Polled every few seconds by the panel: it reloads only when this changes."""
+        return jsonify({"version": store.version_pedidos()})
+
     @bp.route("/api/sanidad", methods=["GET"])
     def api_sanidad():
         """Health book: open incidents and deaths of the active lot per farm."""

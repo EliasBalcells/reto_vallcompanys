@@ -86,6 +86,17 @@ def record_pedido(resultado_brain, pedido=None):
     return True
 
 
+def version_pedidos():
+    """Cheap fingerprint of the orders table: changes whenever an order is logged."""
+    with _LOCK:
+        conn = _connect()
+        try:
+            total, ultimo = conn.execute("SELECT COUNT(*), MAX(creado || '#' || pedido_id) FROM pedidos").fetchone()
+        finally:
+            conn.close()
+    return f"{total}:{ultimo or ''}"
+
+
 def list_pedidos(limit=100):
     """Logged orders, newest first."""
     with _LOCK:
