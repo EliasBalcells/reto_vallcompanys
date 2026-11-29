@@ -15,6 +15,8 @@ import { gsap } from "gsap";
 
 import "@fontsource-variable/manrope";
 
+import { Buscador, FocoContext, FocoGranja, GranjaLink, Recomendaciones, asistenteStyles, filtrarPorGranja, type Resultado } from "./asistente";
+
 /** Panel de Vall Companys con cuatro vistas y datos reales del backend (pedidos, granjas y recordatorios).
  * Estilo «glassy dashboard» del prompt de docs/dashboardstyle.md. Todo el cálculo ocurre en el navegador. */
 
@@ -59,6 +61,8 @@ export type ConsumoGranja = {
 export type Hallazgo = {
   granja: string; nombre: string; tipo: string; nivel: "critico" | "revisar" | "puede_avanzar" | "bloqueada" | "al_dia" | string;
   motivos: string[]; acciones: string[]; notas: string[];
+  pasos?: { accion: string; razon: string | null }[];
+  pedido?: { granja: string; pienso: string; kilos: number; silo: string } | null;
 };
 export type PlanSilo = {
   silo: string; capacidad: number; kg: number; pct: number; pienso: string | null; consumo_dia: number;
@@ -1371,7 +1375,7 @@ function FarmTable({ granjas }: { granjas: Granja[] }) {
           const etapa = etapaDe(g);
           const tone = g.tipo === "MADRES" ? "coral" : "teal";
           return <tr key={g.granja}>
-            <td>{g.granja} {g.nombre} <Badge label={g.tipo === "MADRES" ? "Madres" : "Engorde"} tone={tone} /><br /><small>{g.localidad}</small></td>
+            <td>{g.granja} <GranjaLink granja={g.granja}>{g.nombre}</GranjaLink> <Badge label={g.tipo === "MADRES" ? "Madres" : "Engorde"} tone={tone} /><br /><small>{g.localidad}</small></td>
             <td>{g.lotes.length === 0 ? "Ninguno" : g.lotes.map(l => `${l.lote} · ${l.animales != null ? nf.format(l.animales) : "?"} animales`).join(", ")}</td>
             <td>{g.silos.length} · {kg(g.silos.reduce((t, s) => t + s.capacidad, 0))}</td>
             <td>{etapa ? <span className="gd-etapa">
@@ -1465,7 +1469,7 @@ function EstadoGranjas({ data }: { data: DashboardData }) {
           const con = data.consumo?.find(x => x.granja === g.granja);
           const rec = data.recomendaciones?.find(x => x.granja === g.granja);
           return <tr key={g.granja}>
-            <td>{g.nombre}<br /><small>{g.localidad}</small></td>
+            <td><GranjaLink granja={g.granja}>{g.nombre}</GranjaLink><br /><small>{g.localidad}</small></td>
             <td>{!san ? "—" : <>
               {san.incidencias.length ? <Badge label={`${san.incidencias.length} incidencia${san.incidencias.length > 1 ? "s" : ""}`} tone="coral" /> : <Badge label="Sin incidencias" tone="teal" />}
               {san.lote && <><br /><small>{san.bajas ?? 0} bajas · {pctFmt(san.bajas_pct ?? 0)}{san.alerta ? " · alta" : ""}</small></>}
@@ -1548,7 +1552,7 @@ function SilosView({ data, now }: { data: DashboardData; now: Date }) {
       <div className="gd-table-scroll">
         <table><thead><tr><th scope="col">Silo</th><th scope="col">Nivel</th><th scope="col">Se vacía</th><th scope="col">Espacio libre</th><th scope="col">Próximos 14 días</th><th scope="col">Plan</th></tr></thead>
           <tbody>{visibles.flatMap(g => g.silos.map((x, i) => <tr key={`${g.granja}-${x.silo}`} data-primera={i === 0 ? "si" : undefined}>
-            <td>{i === 0 && <><strong>{g.nombre}</strong><br /></>}Silo {x.silo}{x.pienso && <small> · {x.pienso}</small>}</td>
+            <td>{i === 0 && <><GranjaLink granja={g.granja}><strong>{g.nombre}</strong></GranjaLink><br /></>}Silo {x.silo}{x.pienso && <small> · {x.pienso}</small>}</td>
             <td><span className="gd-etapa">
               <span>{kg(x.kg)} <small>/ {kg(x.capacidad)}</small></span>
               <span className="gd-capacity-track" role="meter" aria-label={`Nivel del silo ${x.silo} de ${g.nombre}`} aria-valuenow={Math.round(x.pct)} aria-valuemin={0} aria-valuemax={100}>
@@ -1805,6 +1809,10 @@ function GlassyDashboard({
   useEffect(() => setTheme(initialTheme), [initialTheme]);
   const [modal, setModal] = useState<Modal>(null);
   const [readNotices, setReadNotices] = useState(false);
+  // Granja elegida en el buscador o en una recomendación: todas las vistas se filtran a ella.
+  const [foco, setFoco] = useState<string | null>(null);
+  const full = data;
+  data = foco ? filtrarPorGranja(full, foco) : full;
   const root = useRef<HTMLDivElement>(null);
   const scrollArea = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -1817,7 +1825,7 @@ function GlassyDashboard({
   const days = periods.find(item => item.id === period)!.days;
   const model = buildModel(data, days, now);
   const work = buildWork(data, now);
-  const signature = `${data.pedidos.length}:${model.kilos}:${data.recordatorios.length}:${data.granjas.length}:${work.length}`;
+  const signature = `${foco}:${data.pedidos.length}:${model.kilos}:${data.recordatorios.length}:${data.granjas.length}:${work.length}`;
 
   const changeView = contextSafe((next: View) => {
     if (pending.current === next) return;
@@ -1885,6 +1893,8 @@ function GlassyDashboard({
   }, { scope: content, dependencies: [view, period, reduced, signature], revertOnUpdate: true });
 
   const current = views.find(item => item.id === view)!;
+  const abrirGranja = (granja: string | undefined, destino: View) => { if (granja) setFoco(granja); selectView(destino); };
+  const abrirResultado = (r: Resultado) => abrirGranja(r.granja, r.vista);
   const workItem = typeof modal === "object" && modal ? work.find(item => item.id === modal.itemId) : undefined;
   const attention = work.filter(item => item.status === "Avisos" || item.status === "Cambio de etapa");
   const close = () => setModal(null);
@@ -1899,8 +1909,8 @@ function GlassyDashboard({
     ...work.map(item => [item.id, item.name, item.tool, item.owner, item.status, item.timestamp]),
   ]);
 
-  return <div className="gd-app gd-sobrio" data-theme={theme} ref={root} style={{ "--gd-panel-frost": Math.max(0, Math.min(36, panelFrost)) + "px" } as CSSProperties}>
-    <style>{dashboardStyles}{extraStyles}{sobrioStyles}</style>
+  return <FocoContext.Provider value={granja => abrirGranja(granja, view)}><div className="gd-app gd-sobrio" data-theme={theme} ref={root} style={{ "--gd-panel-frost": Math.max(0, Math.min(36, panelFrost)) + "px" } as CSSProperties}>
+    <style>{dashboardStyles}{extraStyles}{sobrioStyles}{asistenteStyles}</style>
     <div className="gd-surround">
       <header className="gd-top">
         <div className="gd-brand"><div><strong>Granjas</strong><small>Seguimiento de pedidos y explotaciones</small></div></div>
@@ -1936,9 +1946,14 @@ function GlassyDashboard({
                 </button>}
               </div>
             </header>
-            {error && <p className="gd-notice" data-tone="coral" role="alert">No se han podido actualizar los datos: {error}. Se muestran los últimos que llegaron.</p>}
+            <Buscador data={full} abrir={abrirResultado} />
+            {foco && <FocoGranja data={full} granja={foco} quitar={() => setFoco(null)} />}
+            {error && <p className="gd-notice" data-tone="coral" role="alert">{/50[234]/.test(error)
+              ? "Brain no responde ahora mismo. Se muestran los últimos datos que llegaron; el panel lo vuelve a intentar cada 30 s."
+              : `No se han podido actualizar los datos: ${error}. Se muestran los últimos que llegaron.`}</p>}
             {!error && loading && !data.actualizado && <p className="gd-notice" role="status">Cargando datos de Brain…</p>}
             <div className="gd-content" ref={content} key={view} data-view={view}>
+              <Recomendaciones data={data} vista={view} abrir={abrirGranja} />
               {view === "command" && <CommandView model={model} data={data} work={work} now={now} open={selectView} />}
               {view === "trends" && <TrendsView model={model} download={downloadReport} />}
               {view === "farms" && <FarmsView model={model} data={data} />}
@@ -1972,9 +1987,9 @@ function GlassyDashboard({
         <div><dt>Referencia</dt><dd>{workItem.id}</dd></div>
       </dl>
     </Dialog>}
-  </div>;
+  </div></FocoContext.Provider>;
 }
 
-export { GlassyDashboard };
+export { GlassyDashboard, Panel, Badge, kg, dayFmt, nivelLabel, nivelTone };
 
 export default GlassyDashboard;

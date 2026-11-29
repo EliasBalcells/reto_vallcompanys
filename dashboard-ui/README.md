@@ -38,3 +38,10 @@ npm run build    # compila en ../dashboard/static/glass/ (hay que subir esos fic
    Se han cambiado los datos de ejemplo («ATLAS») por los de las APIs, y los textos están en castellano.
 5. `src/App.tsx`: carga las tres APIs, refresca cada 30 s y sigue el tema claro/oscuro del sistema.
 6. La imagen de fondo (`public/fondo-campo.jpg`) es de Unsplash y va en el repo para que funcione sin internet.
+
+## Buscador y recomendaciones
+
+- **Buscador** (arriba de cada vista, atajo `Ctrl K` o `/`): busca granjas, silos, piensos (`CC-21`), pedidos, sanidad, recordatorios, personal y mensajes. Sin escribir, propone lo recomendado ahora. Cada resultado trae su recomendación; al elegirlo, **todas las vistas se filtran a esa granja** hasta pulsar «Ver todas las granjas». Los nombres de granja de las tablas también filtran.
+- **Recomendaciones en cada vista** («Qué hacer hoy», «Pedidos que conviene hacer», «Qué revisar en las granjas», «Qué pedir y antes de cuándo», «Alertas y qué hacer»): salen de `/dashboard/api/recomendaciones` y del plan de silos, las mismas que da el reloj.
+- Código en `src/components/ui/asistente.tsx`.
+- Si Brain no responde, para desarrollar con la copia local: `PANEL_API=http://127.0.0.1:5001 npm run dev` con un backend sobre `brain_local`.
