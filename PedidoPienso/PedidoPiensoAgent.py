@@ -69,7 +69,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
     ORDER_STATES = {"PP_WAITING_REQUEST", "PP_CAPTURE", "PP_CONFIRM", "PP_CREATE"}
     VALID_STATES = ORDER_STATES | INFO_STATES | EXIT_STATES
 
-    # Lecturas a Brain que se cachean unos segundos y se precargan en segundo plano.
+    # Brain reads cached for a few seconds and prefetched in the background.
     LECTURAS_BRAIN = (
         "get_farms", "get_farm", "get_farm_lots", "get_farm_silos",
         "get_farm_program", "get_piensos",
@@ -86,8 +86,8 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         self.prevState = self.load_previous_state()
         self.chatGPTResponse = self.prevState
         self.delete_conversation_requested = False
-        # Programa, catálogo y listas ya pedidos en este turno. Un agente atiende
-        # un solo turno, así que la caché no se arrastra a la petición siguiente.
+        # Program, catalogue and lists already fetched this turn. An agent serves a single
+        # turn, so the cache is never carried over to the next request.
         self._consultas_turno = {}
         self._precalentar_brain()
 
@@ -160,22 +160,22 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
             self.logger.info("PedidoPienso | " + msg, *args)
 
     # ------------------------------------------------------------------
-    # validateResponse: estructura + flujo de estados (Persona 1)
+    # validateResponse: structure + state flow
     # ------------------------------------------------------------------
     def validateResponse(self):
         self._info_granja = None
         self._nombres_granja = {}
         self._granja_por_fichaje = None
         self._validar_respuesta()
-        # Opcional 5: info de la granja delante de la respuesta, solo el turno
-        # en que la granja queda validada por primera vez.
+        # Optional 5: farm info before the reply, only on the turn where the farm
+        # is first validated.
         if self._info_granja and self.chatGPTResponse["ModelParms"].get("Estado") == "PP_CAPTURE":
             texto, voz = self._info_granja
             self.set_message(
                 f"{texto} {self.chatGPTResponse.get('Message_text', '')}".strip(),
                 f"{voz} {self.chatGPTResponse.get('Message_voice', '')}".strip(),
             )
-        # Granja deducida de los fichajes: se dice una vez, al empezar el pedido.
+        # Farm inferred from clock-ins: said once, when the order starts.
         ubic = self._granja_por_fichaje
         if ubic and self.chatGPTResponse["ModelParms"].get("Estado") in ("PP_CAPTURE", "PP_CONFIRM"):
             aviso = f"Granja: {self._nombre_granja(ubic['granja'])}, donde has fichado a las {self._hora(ubic['desde'])}."
@@ -190,7 +190,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
 
         model_parms = respuesta.get("ModelParms")
         if not isinstance(model_parms, dict):
-            # Respuesta del LLM inservible: conservamos el estado anterior.
+            # Unusable LLM reply: keep the previous state.
             self.chatGPTResponse = copy.deepcopy(self.prevState)
             self.chatGPTResponse.setdefault("ModelParms", {})["Validado"] = "No"
             self.set_message("No te he entendido. ¿Puedes repetirlo?")
@@ -230,7 +230,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
             "Message_voice": _texto(respuesta.get("Message_voice")),
         }
         parms = self.chatGPTResponse["ModelParms"]
-        # Última granja de la que se pidió la alerta: «¿qué me recomiendas?» se refiere a ella.
+        # Last farm asked about in an alert: "what do you recommend?" refers to it.
         if _texto(prev_parms.get("UltimaGranja")):
             parms["UltimaGranja"] = _texto(prev_parms.get("UltimaGranja"))
         self._programado = None
@@ -241,7 +241,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         if estado in self.INFO_STATES:
             parms["Programado"] = _texto(prev_parms.get("Programado"))
         else:
-            # Pedido programado: «créalo mañana a las 8» -> ModelParms.Programado.
+            # Scheduled order: "create it tomorrow at 8" -> ModelParms.Programado.
             programado = _texto(model_parms.get("Programado"))
             if programado:
                 momento, error = programados.interpretar(programado)
@@ -250,21 +250,21 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
                 self._programado = momento
                 parms["Programado"] = momento.strftime(programados.FORMATO)
         if estado in self.INFO_STATES:
-            # Las consultas no tocan el pedido en curso. La granja por la que se
-            # pregunta llega en el Pedido del LLM y solo se usa para la consulta.
+            # Queries never touch the order in progress. The farm asked about comes in the
+            # LLM's Pedido and is only used for the query.
             consultado = next((p for p in parms["Pedido"] if isinstance(p, dict)), {})
             self._granja_consulta = _texto(consultado.get("Granja"))
-            # Simulación: el pedido hipotético solo vive en este turno; el pedido
-            # en curso se restaura intacto justo debajo.
+            # Simulation: the hypothetical order only lives this turn; the order in
+            # progress is restored untouched just below.
             self._simulacion = copy.deepcopy(consultado) if estado == "PP_INFO_SIMULAR" else None
-            # Fichaje por voz: entrada o salida.
+            # Voice clock-in: entry or exit.
             self._fichaje = model_parms.get("Fichaje") if isinstance(model_parms.get("Fichaje"), dict) else {}
-            # Mensajes a otros trabajadores: para quién, qué texto y por qué rol.
+            # Messages to other workers: who to, what text and which role.
             self._mensaje = model_parms.get("Mensaje") if isinstance(model_parms.get("Mensaje"), dict) else {}
-            # Libro sanitario: síntomas, afectados, bajas y causa que dicta el usuario.
+            # Health book: symptoms, affected animals, deaths and cause dictated by the user.
             self._sanidad = model_parms.get("Sanidad") if isinstance(model_parms.get("Sanidad"), dict) else {}
             parms["Pedido"] = copy.deepcopy(prev_parms.get("Pedido") or [])
-            # Al acabar la consulta se vuelve a donde estaba (p. ej. PP_CONFIRM).
+            # When the query ends we go back to where we were (e.g. PP_CONFIRM).
             self._estado_previo = (
                 prev_estado if prev_estado in ("PP_CAPTURE", "PP_CONFIRM") else "PP_WAITING_REQUEST",
                 _texto(prev_parms.get("Validado")) or "No",
@@ -275,9 +275,9 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
                 self.set_message("¿Quieres hacer un pedido de pienso? Dime la granja.")
             return
 
-        # Confirmar un pedido partido: el LLM puede devolver solo la primera entrega
-        # (el prompt le pide un solo pedido). Quien confirma no cambia nada: se
-        # recupera la lista completa del estado previo.
+        # Confirming a split order: the LLM may return only the first delivery (the prompt
+        # asks for a single order). Confirming changes nothing: the full list is taken
+        # from the previous state.
         lista_previa = [p for p in (prev_parms.get("Pedido") or []) if isinstance(p, dict)]
         if (
             estado == "PP_CREATE"
@@ -287,21 +287,21 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         ):
             parms["Pedido"] = copy.deepcopy(lista_previa)
 
-        # Regla 1: una sola granja por pedido.
+        # Rule 1: one farm per order.
         pedidos = [p for p in parms["Pedido"] if isinstance(p, dict)]
         granjas = {_texto(p.get("Granja")) for p in pedidos if _texto(p.get("Granja"))}
         if len(granjas) > 1:
             parms["Pedido"] = copy.deepcopy(prev_parms.get("Pedido") or [])
             return self._capturar("Un pedido solo puede ser de una granja. ¿Para cuál lo hacemos?")
 
-        # Un pedido grande ya partido llega como lista. No nos quedamos solo con el primero.
+        # An already split big order arrives as a list. Do not keep only the first one.
         if len(pedidos) > 1:
             return self._flujo_varios(pedidos, estado, prev_estado, prev_parms, prev_pedido)
 
         pedido = self._normalizar_pedido(pedidos[0] if pedidos else self.build_default_pedido())
         parms["Pedido"] = [pedido]
 
-        # Sin granja dicha: la granja en la que ha fichado quien lleva el reloj (Tempo).
+        # No farm said: the farm where the watch wearer clocked in (Tempo).
         prev_sin_granja = not (isinstance(prev_pedido, dict) and _texto(prev_pedido.get("Granja")))
         if not pedido["Granja"] and estado in ("PP_CAPTURE", "PP_CONFIRM", "PP_CREATE") and prev_sin_granja:
             ubic = self._mi_ubicacion()
@@ -309,19 +309,19 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
                 pedido["Granja"] = ubic["granja"]
                 self._granja_por_fichaje = ubic
 
-        # Regla 7: matching de voz a códigos oficiales. Primero la granja.
+        # Rule 7: match voice to official codes. Farm first.
         aclaracion = self._resolver_granja(pedido)
         if aclaracion:
             return self._capturar(aclaracion)
         if not pedido["Granja"]:
             return self._capturar(None if self.chatGPTResponse["Message_text"] else "¿Para qué granja es el pedido?")
 
-        # Granja vigente y lote (reglas 3 y 4) antes de mirar piensos y silos.
+        # Valid farm and lot (rules 3 and 4) before looking at feeds and silos.
         cabecera = self.validatePedido(dict(pedido, Lineas=[]))
         granja_previa = _texto((prev_pedido or {}).get("Granja")) if isinstance(prev_pedido, dict) else ""
         if not cabecera["ok"] and cabecera.get("campo") in ("Granja", "LoteGranja"):
-            # La granja ya es válida si lo que falla es el lote (varios o ninguno
-            # activo): su mensaje informativo sale antes de preguntarlo.
+            # The farm is already valid if only the lot fails (several or no active
+            # lot): its info message goes out before asking.
             if cabecera.get("campo") == "LoteGranja" and pedido["Granja"] != granja_previa:
                 self._info_granja = self._mensaje_info_granja(pedido["Granja"])
             return self._capturar(cabecera["motivo"], cabecera.get("voz"))
@@ -334,17 +334,17 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
 
         falta = self._siguiente_dato(pedido)
 
-        # Reglas de negocio (Persona 3). Valida granja y lote aunque falten líneas.
+        # Business rules. Validates farm and lot even when lines are missing.
         resultado = self.validatePedido(pedido)
         if not resultado["ok"]:
             if falta and resultado.get("campo") not in ("Granja", "LoteGranja"):
-                # Lo que falla es solo que el pedido está incompleto: pedimos el dato.
+                # The only failure is an incomplete order: ask for the missing data.
                 return self._capturar(None if self.chatGPTResponse["Message_text"] else falta)
             return self._capturar(*self._motivo_con_sugerencia(resultado, pedido))
         if falta:
             return self._capturar(None if self.chatGPTResponse["Message_text"] else falta)
 
-        # Pedido completo y válido. Si pasaba de 27000 kg, resultado["pedido"] es la lista.
+        # Complete, valid order. Over 27000 kg, resultado["pedido"] is the list.
         self._cerrar_validado(resultado, estado, prev_estado, prev_parms)
 
     def _flujo_varios(self, pedidos, estado, prev_estado, prev_parms, prev_pedido):
@@ -451,7 +451,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         )
 
     # ------------------------------------------------------------------
-    # Matching (regla 7)
+    # Matching (rule 7)
     # ------------------------------------------------------------------
     def _resolver_granja(self, pedido):
         """Sustituye granja y lote por sus códigos oficiales.
@@ -556,11 +556,11 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
                 if not reparto["Silo"]:
                     return f"¿En qué silo van los {_fmt_kg(kilos)} kg de {linea['Pienso']}?"
         if not pedido["FechaPedido"]:
-            # Vacía: la fecha del mensaje, o la entrega automática si no dijo ninguna.
+            # Empty: the message's date, or the automatic delivery if none was said.
             programado = getattr(self, "_programado", None)
             if programado:
-                # Programado: la entrega cuenta desde que se cree, no desde ahora
-                # (y «mañana a las 8» es la hora de creación, no la de entrega).
+                # Scheduled: delivery counts from when it is really created, not from now
+                # (and "tomorrow at 8" is the creation time, not the delivery time).
                 pedido["FechaPedido"] = fecha_entrega(None, ahora=programado) or ""
             else:
                 pedido["FechaPedido"] = fecha_entrega(self.userMessageText) or fecha_entrega(None) or ""
@@ -683,7 +683,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
 
 
     # ------------------------------------------------------------------
-    # processResponse: efectos reales (Persona 1)
+    # processResponse: real side effects
     # ------------------------------------------------------------------
     def processResponse(self):
         parms = self.chatGPTResponse.get("ModelParms") or {}
@@ -701,7 +701,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
             return
 
         if estado != "PP_CREATE":
-            return  # captura, confirmación o error: nunca se crea nada
+            return  # capture, confirmation or error: nothing is ever created
 
         pedidos = [p for p in (parms.get("Pedido") or []) if isinstance(p, dict)]
         if parms.get("Validado") != "Si" or not pedidos:
@@ -709,7 +709,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
             self.set_message("El pedido no está validado todavía.")
             return
 
-        # Revalidación justo antes de crear. Un pedido grande puede volver partido.
+        # Revalidate right before creating. A big order may come back split.
         trozos = []
         for pedido in pedidos:
             resultado = self.validatePedido(pedido)
@@ -730,7 +730,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         for trozo in trozos:
             try:
                 creado = self.createPedido(trozo)
-            except Exception as exc:  # el helper lanza si Brain falla
+            except Exception as exc:  # the helper raises if Brain fails
                 self.log("error creando pedido: %s", exc)
                 self._quedan_por_crear(parms, trozos, ids)
                 aviso = f"He creado {', '.join(ids)}. " if ids else ""
@@ -924,9 +924,8 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return lineas
 
     def _validar_un_pedido(self, pedido, programa_ya_validado=False):
-        # La cabecera ya no trae varias granjas: _rechazo_si_mezcla_granjas
-        # se ha ejecutado antes. Si aun así quedara un separador suelto,
-        # nos quedamos con el único código.
+        # The header no longer carries several farms: _rechazo_si_mezcla_granjas has
+        # run before. If a stray separator is left, keep the only code.
         partes = _partir_granja(pedido.get("Granja"))
         if not partes:
             return _rechazo(
@@ -954,8 +953,8 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
             return error
         granja_oficial = _texto(farm.get("Granja"))
         if farm.get("Vigente") is not True:
-            # get_farms() por defecto oculta las no vigentes. get_farm sí las
-            # devuelve, y solo Vigente True cuenta como vigente.
+            # get_farms() hides non-valid farms by default. get_farm returns them,
+            # and only Vigente True counts as valid.
             return _rechazo(
                 "granja_no_vigente",
                 "La granja no está vigente. Indica otra granja.",
@@ -1555,13 +1554,13 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
             etapa_catalogo = _entero(grupo["ficha"].get("Etapa"))
             etapas_programa = etapas_pienso.get(grupo["pienso"].casefold(), [])
             es_secundario = grupo["ficha"].get("Principal") is False
-            # El principal puede ser de la etapa actual o de la siguiente.
-            # El secundario solo de la actual, y tiene que estar en el programa.
+            # The main feed may be from the current or the next stage.
+            # A secondary only from the current one, and it must be in the program.
             etapa_permitida = etapa_catalogo == actual or (
                 not es_secundario and etapa_catalogo == siguiente
             )
-            # El programa de Brain solo lista los piensos principales: un
-            # secundario no sale en sus filas, y basta con que su etapa exista.
+            # Brain's program only lists main feeds: a secondary is not in its rows,
+            # and it is enough that its stage exists.
             en_programa = etapa_catalogo in (por_etapa if es_secundario else etapas_programa)
             if etapa_catalogo is None or not en_programa or not etapa_permitida:
                 return (
@@ -1573,8 +1572,8 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
                     ),
                     actual,
                 )
-            # Prohibido en la última etapa del programa, tanto si la granja ya
-            # está en ella como si este pedido entra en ella.
+            # Forbidden in the last stage of the program, whether the farm is already
+            # in it or this order enters it.
             if etapa_catalogo == ultima and grupo["ficha"].get("Medicado") is True:
                 return (
                     _rechazo(
@@ -1627,8 +1626,8 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
                     actual,
                 )
 
-        # Primero la etapa actual y después la siguiente, para no depender
-        # del orden en que el usuario haya dictado los piensos.
+        # Current stage first, then the next, so we do not depend on the order
+        # in which the user dictated the feeds.
         etapas_pedidas = [etapa for etapa in (actual, siguiente) if kilos_por_etapa.get(etapa, 0) > 0]
         for etapa in etapas_pedidas:
             kilos = kilos_por_etapa[etapa]
@@ -1648,7 +1647,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
                 continue
             quedan = limites["maximo"] - limites["real"]
             texto_quedan = f" Quedan {_fmt_kg(quedan)} kg." if quedan > _TOLERANCIA_KG else ""
-            # Con menos de un pedido de margen no hay unos kilos que corregir.
+            # With less than one order of margin there are no kilos to correct.
             corregir = not _menor(quedan, KILOS_MINIMO_PEDIDO)
             if etapa == ultima or siguiente is None or etapa != actual:
                 return (
@@ -1781,8 +1780,8 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
                 "Lineas": lineas,
                 "Observaciones": _texto(pedido.get("Observaciones")),
             }
-            # La etapa (mínimo, máximo, secundarios) ya se ha mirado sobre el total:
-            # volver a mirarla en cada entrega rechazaría pedidos válidos de dos piensos.
+            # The stage (minimum, maximum, secondaries) was already checked on the total:
+            # checking it again on each delivery would reject valid two-feed orders.
             resultado = self._validar_un_pedido(sub, programa_ya_validado=True)
             if not resultado["ok"] or isinstance(resultado.get("pedido"), list):
                 return resultado if not resultado["ok"] else self._rechazo_no_divisible(grupos)
@@ -1935,7 +1934,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         }
 
     # ------------------------------------------------------------------
-    # Opcional 5: mensaje informativo de la granja
+    # Optional 5: farm info message
     # ------------------------------------------------------------------
     def _mensaje_info_granja(self, granja):
         """Texto y voz cortos con la situación de la granja, o None.
@@ -1964,13 +1963,13 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         if pendiente is None:
             pendiente_txt = voz_pendiente = ""
         elif pendiente <= _TOLERANCIA_KG:
-            # Ya ha pasado lo previsto: decir «0 kg» sería engañoso.
+            # What was planned has passed: saying "0 kg" would be misleading.
             pendiente_txt = " Ya ha pasado lo previsto."
             voz_pendiente = ", ya ha pasado lo previsto"
         else:
             pendiente_txt = f" Quedan {_fmt_kg(pendiente)} kg previstos."
             voz_pendiente = f", quedan {_fmt_kg(pendiente)} kilos"
-            # Lo previsto es menos que un pedido, pero el máximo de la etapa deja más.
+            # What is planned is less than one order, but the stage maximum leaves more.
             if pendiente < KILOS_MINIMO_PEDIDO and margen is not None and margen > pendiente + _TOLERANCIA_KG:
                 pendiente_txt += f" Admite hasta {_fmt_kg(margen)} kg."
         return (
@@ -1979,8 +1978,8 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         )
 
     # ------------------------------------------------------------------
-    # Sugerencias al rechazar: decir qué sí vale. Nunca se cambia el pedido
-    # por el usuario; solo se le orienta (la guía prohíbe sustituir solo).
+    # Suggestions on rejection: say what would be valid. The order is never
+    # changed for the user, only guided (the guide forbids replacing on our own).
     # ------------------------------------------------------------------
     CODIGOS_PIENSO = {
         "pienso_etapa",
@@ -2002,7 +2001,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         voz = resultado.get("voz") or motivo
         try:
             extra, extra_voz = self._sugerencia(resultado.get("codigo"), pedido)
-        except Exception as exc:  # una sugerencia nunca debe romper el rechazo
+        except Exception as exc:  # a suggestion must never break the rejection
             self.log("sin sugerencia para %s: %s", resultado.get("codigo"), exc)
             extra = extra_voz = None
         if not extra:
@@ -2255,8 +2254,8 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
                 resultado.append((codigo, tope))
             if etapa != actual or limites is None:
                 continue
-            # Los secundarios no salen en el programa: se ofrecen desde el catálogo,
-            # con lo que queda de la etapa (Prevista - Real) o el margen si es menor.
+            # Secondaries are not in the program: offered from the catalogue, with what is
+            # left of the stage (Prevista - Real) or the margin if smaller.
             pendiente = max(0.0, limites["prevista"] - limites["real"])
             margen = min(pendiente, margen_etapa) if margen_etapa is not None else pendiente
             tope = self._tope_sugerido(margen)
@@ -2408,7 +2407,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return None
 
     # ------------------------------------------------------------------
-    # Opcional 1: consultas informativas (Persona 1). No crean ni cambian nada.
+    # Optional 1: info queries. They create and change nothing.
     # ------------------------------------------------------------------
     def handle_info_state(self, estado):
         model_parms = self.chatGPTResponse["ModelParms"]
@@ -2469,7 +2468,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         self.set_message(texto, voz)
 
     # ------------------------------------------------------------------
-    # Consultas sin crear nada: filtros de granjas y simulación de pedido.
+    # Queries that create nothing: farm filters and order simulation.
     # ------------------------------------------------------------------
     def _info_granjas_filtradas(self):
         """«¿Qué granjas de madres hay en Lleida?». None si la pregunta no filtra
@@ -2535,7 +2534,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         aclaracion = self._resolver_granja(pedido)
         if aclaracion:
             return aclaracion, aclaracion
-        # Granja inexistente o no vigente: se dice antes de mirar piensos y silos.
+        # Unknown or non-valid farm: said before looking at feeds and silos.
         cabecera = self._validar_simulado(dict(pedido, Lineas=[]))
         if not cabecera["ok"] and cabecera.get("campo") == "Granja":
             return f"No se puede: {cabecera['motivo']}", f"No se puede. {cabecera['voz']}"
@@ -2574,7 +2573,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         if len(repartos) > 1:
             return "¿En qué silo va cada reparto?", "¿En qué silo?"
 
-        # Un solo reparto sin silo: probamos los silos de la granja.
+        # A single split without a silo: try the farm's silos.
         try:
             silos = self.brain_api["get_farm_silos"](pedido["Granja"]).get("silos") or []
         except Exception as exc:
@@ -2586,8 +2585,8 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
             candidato["Lineas"][0]["LineasPienso"][0]["Silo"] = _texto(s.get("Silo"))
             res = self._validar_simulado(candidato)
             if res["ok"] and isinstance(res["pedido"], list):
-                # Más de 27000 kg: se parte en entregas. Listar silos sería decir
-                # que el pedido entero entra en cada uno.
+                # Over 27000 kg: split into deliveries. Listing silos would mean the whole
+                # order fits in each one.
                 return self._simulacion_partida(len(res["pedido"]), total, pienso, nombre)
             if res["ok"]:
                 caben.append(_texto(s.get("Silo")))
@@ -2748,14 +2747,14 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
             lines=lines,
             observaciones=pedido.get("Observaciones", ""),
         )
-        # Dashboard: Brain no deja listar pedidos, así que apuntamos los que creamos.
-        # Si falla el registro, el pedido ya está creado en Brain: solo se avisa en el log.
+        # Dashboard: Brain does not let us list orders, so we record the ones we create.
+        # If recording fails the order is already created in Brain: only a log warning.
         try:
             from dashboard import store
             store.record_pedido(resultado, pedido)
         except Exception as exc:
             self.log("dashboard: no se pudo registrar el pedido: %s", exc)
-        # Stock simulado: se apunta la entrega solo después de que Brain acepte el pedido.
+        # Simulated stock: the delivery is recorded only after Brain accepts the order.
         try:
             for linea in lines:
                 stock.registrar_entrega(self.brain_api, pedido["Granja"], linea["silo"], linea["kilos"])
@@ -2764,7 +2763,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return resultado
 
     def should_end_conversation_after_create(self, created_result):
-        # Seguimos dentro del agente por si quiere hacer otro pedido.
+        # Stay in the agent in case the user wants another order.
         return False
 
 
