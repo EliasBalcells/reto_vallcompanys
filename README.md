@@ -184,6 +184,15 @@ Brain solo admite nuestro reloj, así que la mensajería es **simulada**: los me
 
 Funciona también si Brain manda la frase a Recordatorios. En el panel: «Recordatorios y avisos» → «Mensajes al personal» (`/dashboard/api/mensajes`).
 
+## El reloj sabe dónde estás (fichajes Tempo, simulados)
+
+Cada reloj está asociado a una persona de la réplica de Tempo (por defecto `raton13` = Marta Ribes, responsable de Los Almendros; se cambia con `RELOJ_EMPLEADO_ID` o `presencia.asignar_reloj()`). Su **ubicación** es la granja donde tiene como último marcaje una **entrada en el fichador maestro**.
+
+- **Pedido sin granja:** «Quiero hacer un pedido de pienso» → «Granja: Los Almendros, donde has fichado a las 8:14. …». Si dice otra granja, manda lo que dice.
+- **Consultas sin granja:** «¿qué tiempo hará mañana?», «¿cómo están los silos?», «¿quién está?» se refieren a su granja. Con «las granjas» o «todas», se responde de todas.
+- **Fichar por voz:** «ficha mi entrada en Can Rovira», «he llegado a Los Almendros», «ficha mi salida», «¿dónde estoy?».
+- Si no ha fichado la entrada, se pregunta la granja como siempre.
+
 ## Panel web de pedidos
 
 Con `app.py` en marcha, abre **http://127.0.0.1:5000/dashboard** (o la URL de ngrok + `/dashboard`).

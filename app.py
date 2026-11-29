@@ -13,7 +13,7 @@ from urllib.parse import urljoin
 import requests
 from flask import Flask, jsonify, request
 
-from PedidoPienso.PedidoPiensoAgent import PedidoPiensoAgent, pide_mensaje, pide_parte, pide_presentes
+from PedidoPienso.PedidoPiensoAgent import PedidoPiensoAgent, pide_fichaje, pide_mensaje, pide_parte, pide_presentes
 from PedidoPienso.PedidoPiensoPrompt import PedidoPiensoPrompt
 from Recordatorios.ReminderAgent import ReminderAgent
 from Recordatorios.ReminderPrompt import ReminderPrompt
@@ -284,7 +284,7 @@ def handle_agent_request(payload):
     if selected_agent == "Recordatorios":
         if pide_parte(user_text) and _recordatorio_libre(payload):
             return handle_informe_desde_recordatorios(payload)
-        if (pide_presentes(user_text) or pide_mensaje(user_text)) and _recordatorio_libre(payload):
+        if (pide_presentes(user_text) or pide_mensaje(user_text) or pide_fichaje(user_text)) and _recordatorio_libre(payload):
             # «¿Quién está…?» o «avisa a Marta de que…»: lo resuelve PedidoPienso.
             return handle_presentes_desde_recordatorios(payload)
         return handle_recordatorios(payload)
