@@ -170,6 +170,17 @@ def ultimo_a(farms, para, ahora=None):
         conn.close()
 
 
+def version():
+    """Cheap fingerprint of the messages (sent or delivered): the panel reloads when it changes."""
+    conn = _conn()
+    try:
+        total, ultimo, entregados = conn.execute(
+            "SELECT COUNT(*), MAX(id), SUM(estado = 'entregado') FROM mensajes").fetchone()
+    finally:
+        conn.close()
+    return f"{total}:{ultimo or 0}:{entregados or 0}"
+
+
 def limpiar_texto(texto):
     """Strips quotes and the leading «que»: «que revise el silo 2» -> «revise el silo 2»."""
     t = str(texto or "").strip().strip("«»\"'").strip()

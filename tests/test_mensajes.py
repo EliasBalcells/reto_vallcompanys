@@ -43,6 +43,12 @@ class LogicaTest(Base):
         enviado = mensajes.enviar(self.farms, dest, "revisa el silo 2", ahora=MANANA)[0]
         self.assertEqual(enviado["estado"], "entregado")
 
+    def test_la_version_cambia_al_enviar(self):
+        antes = mensajes.version()
+        resp = self.persona("0001", "Responsable de granja")
+        mensajes.enviar(self.farms, [resp], "revisa el silo 2", ahora=MANANA)
+        self.assertNotEqual(antes, mensajes.version())
+
     def test_si_no_ha_fichado_se_entrega_al_fichar(self):
         tarde = self.persona("0001", "Turno de tarde")
         dest, _ = mensajes.destinatarios(self.farms, tarde["nombre"], ahora=MANANA)

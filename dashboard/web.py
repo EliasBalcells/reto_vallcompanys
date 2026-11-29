@@ -47,8 +47,15 @@ def crear_blueprint(brain_api_factory, logger=None):
 
     @bp.route("/api/pedidos/version", methods=["GET"])
     def api_pedidos_version():
-        """Polled every few seconds by the panel: it reloads only when this changes."""
-        return jsonify({"version": store.version_pedidos()})
+        """Polled every few seconds by the panel: it reloads only when this changes
+        (a new order, or a message sent or delivered)."""
+        from PedidoPienso import mensajes
+
+        try:
+            msj = mensajes.version()
+        except Exception:
+            msj = ""
+        return jsonify({"version": f"{store.version_pedidos()}|{msj}"})
 
     @bp.route("/api/sanidad", methods=["GET"])
     def api_sanidad():
