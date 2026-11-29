@@ -92,7 +92,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         self._precalentar_brain()
 
     def _precalentar_brain(self):
-        """Pide a Brain, mientras el LLM piensa, lo que este turno va a necesitar."""
+        """Asks Brain, while the LLM thinks, for what this turn will need."""
         api = self.brain_api
         if not hasattr(api, "prefetch"):
             return
@@ -108,7 +108,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
             pass
 
     def _precalentar_granja(self, codigo):
-        """Las cuatro consultas de una granja, en paralelo en vez de una tras otra."""
+        """The four queries of a farm, in parallel instead of one after another."""
         api = self.brain_api
         if codigo and hasattr(api, "prefetch"):
             for nombre in ("get_farm", "get_farm_lots", "get_farm_silos", "get_farm_program"):
@@ -118,7 +118,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         raise NotImplementedError("app.py debe orquestar el flujo del agente.")
 
     def end_conversation(self):
-        """Solicita a Brain que elimine el contexto al terminar esta respuesta."""
+        """Asks Brain to delete the context when this reply ends."""
         self.delete_conversation_requested = True
 
     def build_default_pedido(self):
@@ -348,7 +348,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         self._cerrar_validado(resultado, estado, prev_estado, prev_parms)
 
     def _flujo_varios(self, pedidos, estado, prev_estado, prev_parms, prev_pedido):
-        """Varios pedidos de la misma granja: el caso del pedido ya partido."""
+        """Several orders of the same farm: the case of an already split order."""
         normalizados = []
         for bruto in pedidos:
             pedido = self._normalizar_pedido(bruto)
@@ -376,7 +376,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         self._cerrar_validado(resultado, estado, prev_estado, prev_parms)
 
     def _cerrar_validado(self, resultado, estado, prev_estado, prev_parms):
-        """Guarda el pedido (o la lista partida), resume y solo crea si no cambió."""
+        """Stores the order (or the split list), summarises and only creates if nothing changed."""
         parms = self.chatGPTResponse["ModelParms"]
         pedidos_ok = resultado["pedido"]
         if not isinstance(pedidos_ok, list):
@@ -440,7 +440,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return base
 
     def _clave_pedido(self, pedido):
-        """Forma comparable de un pedido, para saber si cambió entre turnos."""
+        """Comparable form of an order, to know whether it changed between turns."""
         p = self._normalizar_pedido(pedido)
         return (
             p["Granja"], p["FechaPedido"], p["LoteGranja"], p["Observaciones"],
@@ -454,8 +454,8 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
     # Matching (rule 7)
     # ------------------------------------------------------------------
     def _resolver_granja(self, pedido):
-        """Sustituye granja y lote por sus códigos oficiales.
-        Devuelve un mensaje de aclaración si no se puede resolver."""
+        """Replaces farm and lot by their official codes.
+        Returns a clarification message if it cannot be resolved."""
         if pedido["Granja"]:
             try:
                 farms = self.brain_api["get_farms"](vigente_only=False).get("farms") or []
@@ -481,7 +481,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return None
 
     def _resolver_lineas(self, pedido):
-        """Sustituye pienso y silo por sus códigos oficiales."""
+        """Replaces feed and silo by their official codes."""
         if any(l["Pienso"] for l in pedido["Lineas"]):
             try:
                 piensos = self.brain_api["get_piensos"]().get("piensos") or []
@@ -523,8 +523,8 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return None
 
     def _normalizar_lote(self, pedido):
-        """«lote tres» -> «03» si coincide en número con un lote activo.
-        Ninguno, varios o no activo lo decide validatePedido (regla 4)."""
+        """«lote tres» -> «03» if it matches an active lot by number.
+        None, several or inactive is decided by validatePedido (rule 4)."""
         numero = normalize(pedido["LoteGranja"]).replace("lote", "").strip()
         if not numero.isdigit():
             return
@@ -538,7 +538,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
             pedido["LoteGranja"] = coinciden[0]
 
     def _siguiente_dato(self, pedido):
-        """Pregunta del siguiente dato que falta (sin contar el lote), o None."""
+        """Question for the next missing datum (not counting the lot), or None."""
         if not pedido["Granja"]:
             return "¿Para qué granja es el pedido?"
         if not pedido["Lineas"]:
@@ -602,8 +602,8 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
 
     @staticmethod
     def _lineas_compactas(pedido):
-        """«CC-21 1500 kg silo 1; CC-31 14000 kg silos 1, 2 y 3» y el total.
-        Agrupa por pienso para que quepa en la pantalla del reloj."""
+        """«CC-21 1500 kg silo 1; CC-31 14000 kg silos 1, 2 y 3» and the total.
+        Groups by feed so it fits on the watch screen."""
         orden, kilos, silos = [], {}, {}
         for linea in pedido["Lineas"]:
             pienso = linea["Pienso"]
@@ -625,7 +625,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return "; ".join(partes), sum(kilos.values())
 
     def _resumen_pedidos(self, pedidos):
-        """Resumen corto de las entregas en que se parte un pedido grande."""
+        """Short summary of the deliveries a big order is split into."""
         compactos = [self._lineas_compactas(p) for p in pedidos]
         total = sum(kg for _, kg in compactos)
         fechas = {p.get("FechaPedido") for p in pedidos}
@@ -646,10 +646,10 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return texto, voz
 
     def _aviso_silos_compartidos(self, pedidos):
-        """Avisa si las entregas de un mismo día mandan a un silo más de lo que admite.
+        """Warns if the deliveries of one day send more to a silo than it can take.
 
-        Brain no da el stock del silo, así que no se rechaza: se dice en voz alta
-        para que el usuario decida (más silos, o entregas otro día)."""
+        Brain does not give the silo's stock, so it is not rejected: it is said aloud
+        so the user decides (more silos, or deliveries on another day)."""
         if len({p.get("FechaPedido") for p in pedidos}) != 1:
             return "", ""
         try:
@@ -767,56 +767,53 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
             self.end_conversation()
 
     def _quedan_por_crear(self, parms, trozos, ids):
-        """Tras un fallo parcial deja en el estado solo las entregas que faltan.
+        """After a partial failure, leaves in the state only the missing deliveries.
 
-        Si se reintentara la lista entera, las ya creadas saldrían otra vez y
-        Brain tendría entregas duplicadas. Sigue en confirmación y validado: al
-        decir «sí» se crean solo las pendientes."""
+        If the whole list were retried, the already created ones would come out again
+        and Brain would have duplicate deliveries. Stays in confirmation and validated:
+        saying «sí» creates only the pending ones."""
         parms["Pedido"] = list(trozos[len(ids):])
         parms["Estado"] = "PP_CONFIRM"
 
     def validatePedido(self, pedido):
-        """Valida las reglas de negocio de un pedido. No crea nada ni cierra el agente.
+        """Validates an order's business rules. Creates nothing and does not close the agent.
 
-        Recibe un pedido (dict) con la estructura oficial, o la lista ``Pedido``.
-        Una lista de un solo elemento se valida como ese pedido. Varios elementos
-        solo son válidos si todos son de la misma granja y cada uno cumple las
-        reglas; si hay más de una granja, se rechaza. Un pedido de más de
-        27000 kg se parte en varios: ``pedido`` es entonces una lista y cada
-        elemento cumple el mínimo, el máximo, el silo y el resto de reglas.
+        Takes an order (dict) with the official structure, or the ``Pedido`` list.
+        A one-element list is validated as that order. Several elements are only
+        valid if all are from the same farm and each meets the rules; with more than
+        one farm it is rejected. An order over 27000 kg is split: ``pedido`` is then
+        a list and each element meets the minimum, the maximum, the silo and the rest.
 
-        No lee ``Validado`` ni ``Estado``. No modifica ``chatGPTResponse``, no
-        llama a ``set_message``, no llama a ``create_pedido`` y no llama a
-        ``end_conversation``. Quien orquesta el flujo decide el estado: si el
-        resultado no es válido, hay que quedarse en captura y enseñar el motivo.
+        It does not read ``Validado`` nor ``Estado``. It does not modify
+        ``chatGPTResponse``, call ``set_message``, ``create_pedido`` or
+        ``end_conversation``. Whoever orchestrates the flow decides the state: if the
+        result is not valid, stay in capture and show the reason.
 
-        Devuelve siempre un dict con estas claves:
+        Always returns a dict with these keys:
 
-        - ``ok``: True solo si el pedido ya cumple todas las reglas obligatorias.
-        - ``codigo``: ``ok`` o un código estable de rechazo (``granja_no_vigente``,
+        - ``ok``: True only if the order already meets all the mandatory rules.
+        - ``codigo``: ``ok`` or a stable rejection code (``granja_no_vigente``,
           ``lote_multiple``, ``silo_capacidad``, ``pienso_etapa``, ``kilos_minimo``…).
-        - ``motivo``: frase corta en castellano para la pantalla. Vacía si ``ok``.
-        - ``voz``: frase aún más corta para el reloj. Vacía si ``ok``.
-          Quien responde puede usar ``set_message(motivo, voz)``.
-        - ``campo``: dato a corregir (``Granja``, ``LoteGranja``, ``Pienso``,
-          ``Silo``, ``Kilos``, ``Lineas`` o ``Pedido``), o None.
-        - ``opciones``: lotes activos cuando hay que elegir. Si no, lista vacía.
-        - ``aclaracion``: True cuando no se rechaza un dato malo, sino que hay
-          que elegir (varios lotes activos). Tampoco entonces se crea ni se cierra.
-        - ``pedido``: pedido normalizado si ``ok`` (o lista, si la entrada era
-          una lista de varios). None si no es válido. Códigos oficiales:
-          ``Granja``, ``LoteGranja`` y ``Pienso`` como en Brain; ``Silo`` como
-          string del id; ``Kilos`` como int si es entero y si no como float.
-          ``FechaPedido`` vacía se conserva: la rellena el flujo con
-          ``fecha_entrega``. Si viene informada, tiene que ser un YYYYMMDD
-          laborable (lunes a viernes).
-        - ``contexto``: ``tipo_granja``, ``etapa_actual`` (None en MADRES) y
-          ``lote`` cuando ya se conocen. En una lista de varios pedidos válidos,
-          ``contexto`` es la lista de contextos.
+        - ``motivo``: short Spanish phrase for the screen. Empty if ``ok``.
+        - ``voz``: even shorter phrase for the watch. Empty if ``ok``.
+          The caller can use ``set_message(motivo, voz)``.
+        - ``campo``: datum to fix (``Granja``, ``LoteGranja``, ``Pienso``,
+          ``Silo``, ``Kilos``, ``Lineas`` or ``Pedido``), or None.
+        - ``opciones``: active lots when a choice is needed. Otherwise an empty list.
+        - ``aclaracion``: True when a bad datum is not being rejected but a choice
+          is needed (several active lots). Nothing is created or closed then either.
+        - ``pedido``: normalised order if ``ok`` (or a list, if the input was a list
+          of several). None if not valid. Official codes: ``Granja``, ``LoteGranja``
+          and ``Pienso`` as in Brain; ``Silo`` as the id string; ``Kilos`` as int if
+          whole, else float. An empty ``FechaPedido`` is kept: the flow fills it with
+          ``fecha_entrega``. If given, it must be a working-day (Mon-Fri) YYYYMMDD.
+        - ``contexto``: ``tipo_granja``, ``etapa_actual`` (None for MADRES) and
+          ``lote`` once known. For a list of several valid orders, ``contexto`` is
+          the list of contexts.
 
-        Los códigos de granja, pienso y silo tienen que ser ya los oficiales.
-        Aquí no se hace matching de voz: un nombre que no esté en el catálogo
-        se rechaza para que se corrija el código.
+        Farm, feed and silo codes must already be the official ones. No voice
+        matching here: a name that is not in the catalogue is rejected so the code
+        gets corrected.
         """
         if isinstance(pedido, list):
             return self._validar_lista_pedidos(pedido)
@@ -1052,12 +1049,12 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return _aceptar(pedido_ok, contexto)
 
     def _buscar_granja(self, codigo):
-        """Localiza la granja por código oficial.
+        """Finds the farm by official code.
 
-        Una excepción de get_farm se trata como granja inexistente: el helper
-        de Brain responde así cuando el código no existe. No se usa get_farms()
-        con el filtro por defecto, porque ese filtro no devuelve las no vigentes
-        y una granja no vigente parecería inexistente.
+        A get_farm exception is treated as a non-existent farm: Brain's helper answers
+        that way when the code does not exist. get_farms() with the default filter is
+        not used, because it does not return non-valid farms and a non-valid farm
+        would look non-existent.
         """
         funcion = self._funcion_brain("get_farm")
         if funcion is None:
@@ -1109,7 +1106,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return cache[clave]
 
     def _guardar_consulta(self, clave, resultado):
-        """Guarda solo consultas correctas. Un fallo no se cachea: el turno puede reintentar."""
+        """Stores only successful queries. A failure is not cached: the turn may retry."""
         cache = getattr(self, "_consultas_turno", None)
         if isinstance(cache, dict):
             cache[clave] = resultado
@@ -1159,10 +1156,10 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return correcto
 
     def _resolver_tipo(self, farm, programa):
-        """Devuelve (tipo, conflicto).
+        """Returns (type, conflict).
 
-        El circuito sale de TipoGranja o de program_type. Si los dos vienen
-        informados y no coinciden, no se elige uno: el pedido se rechaza.
+        The circuit comes from TipoGranja or program_type. If both are given and do
+        not match, neither is picked: the order is rejected.
         """
         tipo_granja = _texto(farm.get("TipoGranja")).upper()
         tipo_programa = _texto(programa.get("program_type")).upper()
@@ -1367,13 +1364,12 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return None
 
     def _fichas_pienso(self, texto, indice):
-        """Todas las fichas del catálogo con ese código oficial.
+        """All catalogue entries with that official code.
 
-        Solo ignora mayúsculas: no hay matching de nombres. El catálogo de Brain
-        repite algunos códigos con etapas distintas (CL-01 en las etapas 1 y 2,
-        CL-03 en la 1 y la 4): hay una ficha por etapa, y la que vale la elige
-        la validación según la etapa de la granja. Dos códigos que solo difieren
-        en mayúsculas no se dan por buenos.
+        Only ignores case: no name matching. Brain's catalogue repeats some codes with
+        different stages (CL-01 in stages 1 and 2, CL-03 in 1 and 4): there is one
+        entry per stage, and validation picks the right one from the farm's stage.
+        Two codes that differ only in case are not accepted.
         """
         bruto = _texto(texto)
         if not bruto:
@@ -1387,10 +1383,10 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return []
 
     def _ficha_pienso(self, texto, indice, etapa=None):
-        """La ficha de un código, o None si no es oficial o es ambigua.
+        """The entry for a code, or None if not official or ambiguous.
 
-        Con un código repetido en el catálogo hace falta la ``etapa`` para saber
-        cuál de sus fichas se quiere."""
+        With a code repeated in the catalogue, ``etapa`` is needed to know which
+        entry is meant."""
         fichas = self._fichas_pienso(texto, indice)
         if len(fichas) == 1:
             return fichas[0]
@@ -1401,10 +1397,10 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return None
 
     def _validar_capacidad_silos(self, grupos):
-        """Suma las líneas que van al mismo silo, aunque sean de piensos distintos.
+        """Adds up lines going to the same silo, even if of different feeds.
 
-        La API solo trae Capacidad, no un stock actual. Igualar la capacidad
-        cabe; superarla, no.
+        The API only gives Capacidad, not a current stock. Equalling the capacity
+        fits; exceeding it does not.
         """
         por_silo = {}
         for grupo in grupos:
@@ -1440,9 +1436,9 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return propias
 
     def _validar_programa_madres(self, grupos, filas):
-        """En MADRES no hay etapas. Cada silo del programa admite un pienso.
+        """MADRES has no stages. Each silo in the program takes one feed.
 
-        Un pienso secundario (Principal falso) no se admite en madres.
+        A secondary feed (Principal false) is not accepted in madres.
         """
         permitidos = {}
         for fila in filas:
@@ -1501,19 +1497,18 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return None
 
     def _validar_programa_engorde(self, grupos, filas):
-        """Reglas de etapa, pienso permitido, mínimo, máximo y medicado.
+        """Rules for stage, allowed feed, minimum, maximum and medicated.
 
-        El pienso permitido en una etapa es el que aparece en una fila del
-        programa de esa etapa y cuya Etapa del catálogo coincide. Un secundario
-        (Principal falso) solo se admite en ENGORDE, solo en la etapa actual y
-        solo si esa etapa lo tiene en el programa. Sus kilos no pueden pasar
-        el pendiente de su fila (Prevista - Real). En la etapa siguiente no vale.
+        The feed allowed in a stage is the one in a program row of that stage whose
+        catalogue Etapa matches. A secondary (Principal false) is only accepted in
+        ENGORDE, only in the current stage and only if that stage has it in the
+        program. Its kilos cannot exceed its row's pending amount (Prevista - Real).
+        It is not valid in the next stage.
 
-        El mínimo de la etapa actual solo impide pedir la etapa siguiente.
-        Se puede pedir la etapa actual sin haber llegado a ese mínimo.
-        El máximo se aplica a Real + kilos del pedido de esa etapa. Si una
-        etapa no lleva kilos en el pedido, no se rechaza aunque su Real
-        histórico ya supere el máximo.
+        The current stage's minimum only blocks ordering the next stage. The current
+        stage can be ordered without reaching that minimum. The maximum applies to
+        Real + the order's kilos of that stage. If a stage carries no kilos in the
+        order, it is not rejected even if its historical Real already exceeds the maximum.
         """
         por_etapa = {}
         for fila in filas:
@@ -1672,9 +1667,9 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return None, actual
 
     def _ficha_para_etapa(self, grupo, actual, siguiente):
-        """De las fichas de un código repetido, la que toca ahora: la de la etapa
-        actual y, si es principal, la de la siguiente. Si ninguna, la primera, y
-        la validación la rechaza por etapa."""
+        """Of the entries of a repeated code, the one that applies now: the current
+        stage's and, if main, the next one's. If none, the first, and validation
+        rejects it by stage."""
         fichas = grupo.get("fichas") or [grupo["ficha"]]
         for etapa in (actual, siguiente):
             for ficha in fichas:
@@ -1685,10 +1680,10 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return fichas[0]
 
     def _validar_secundarios(self, secundarios, por_etapa):
-        """Cada secundario se limita a lo que queda de su etapa: Prevista - Real.
+        """Each secondary is limited to what is left of its stage: Prevista - Real.
 
-        Si el programa trae una fila con el propio secundario, se usa esa; si no
-        (lo normal en Brain), la fila de referencia de la etapa."""
+        If the program has a row with the secondary itself, that one is used; if not
+        (the normal case in Brain), the stage's reference row."""
         for info in secundarios.values():
             filas = [
                 fila
@@ -1730,7 +1725,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return etapas
 
     def _validar_fecha_entrega(self, fecha):
-        """Una fecha vacía aún no se ha pedido. Una fecha puesta tiene que ser laborable."""
+        """An empty date has not been asked for yet. A given date must be a working day."""
         if not _texto(fecha):
             return None
         if _es_fecha_laborable(fecha):
@@ -1743,11 +1738,11 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         )
 
     def _validar_pedido_grande(self, pedido, programa, tipo, granja, lote, grupos):
-        """Parte un pedido de más de 27000 kg y valida cada entrega.
+        """Splits an order over 27000 kg and validates each delivery.
 
-        El programa (etapa, máximo, secundarios) se mira sobre el total, para
-        no saltarse un límite partiéndolo. El silo y los 5000–27000 kg se
-        comprueban en cada entrega.
+        The program (stage, maximum, secondaries) is checked on the total, so a limit
+        cannot be skipped by splitting. The silo and the 5000–27000 kg are checked on
+        each delivery.
         """
         filas = self._filas_de_la_granja(programa.get("rows") or [], granja)
         if not filas:
@@ -1790,7 +1785,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return _aceptar(aceptados, contextos)
 
     def _numero_de_pedidos(self, grupos):
-        """Entregas necesarias para caber en 27000 kg y en la capacidad de cada silo."""
+        """Deliveries needed to fit 27000 kg and each silo's capacity."""
         total = _suma_grupos(grupos)
         numero = 1
         while _mayor(total, numero * KILOS_MAXIMO_PEDIDO):
@@ -1820,11 +1815,11 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
 
     @staticmethod
     def _repartir_kilos(kilos, numero, desfase):
-        """Kilos de una línea entre ``numero`` entregas, en kilos enteros si se puede.
+        """Kilos of a line over ``numero`` deliveries, in whole kilos if possible.
 
-        El resto (27001 kg en 2 entregas) se reparte de uno en uno, empezando
-        donde acabó la línea anterior, para que las entregas queden parejas.
-        Devuelve las cantidades y el desfase con el que sigue la línea siguiente."""
+        The remainder (27001 kg in 2 deliveries) is spread one by one, starting where
+        the previous line ended, so the deliveries come out even.
+        Returns the amounts and the offset the next line continues with."""
         if float(kilos).is_integer():
             base, resto = divmod(int(round(kilos)), numero)
             cantidades = [base] * numero
@@ -1837,7 +1832,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return cantidades, desfase
 
     def _partir_en_lineas(self, grupos):
-        """Reparte cada línea a partes (casi) iguales. None si alguna entrega no sería válida."""
+        """Splits each line into (almost) equal parts. None if any delivery would not be valid."""
         numero = self._numero_de_pedidos(grupos)
         if not numero or numero < 2:
             return None
@@ -1937,8 +1932,8 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
     # Optional 5: farm info message
     # ------------------------------------------------------------------
     def _mensaje_info_granja(self, granja):
-        """Texto y voz cortos con la situación de la granja, o None.
-        Persona 1: el mensaje. Los datos salen de infoGranja() (Persona 3)."""
+        """Short text and voice with the farm's situation, or None.
+        The data comes from infoGranja()."""
         try:
             info = self.infoGranja(granja)
         except Exception as exc:
@@ -2054,7 +2049,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return f"Puedes pedir {' o '.join(partes)}.", f"Puedes pedir {primero}."
 
     def _sugerencia_silos(self, granja, pedido):
-        """En ENGORDE, dice si el exceso cabe en otro silo o cuánto queda libre."""
+        """For ENGORDE, says whether the excess fits in another silo or how much is free."""
         if self._tipo_de_programa(granja) != "ENGORDE":
             return None, None
         silos, error = self._consultar_lista("get_farm_silos", "silos", _texto(granja))
@@ -2114,7 +2109,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return " ".join(frases), voz
 
     def _tipo_de_programa(self, granja):
-        """ENGORDE o MADRES a partir del programa, sin pasar por infoGranja."""
+        """ENGORDE or MADRES from the program, without going through infoGranja."""
         codigo = _texto(granja)
         if not codigo:
             return None
@@ -2132,7 +2127,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return None
 
     def _tope_sugerido(self, margen):
-        """Kilos que se pueden ofrecer: no más de 27000 ni un pedido menor de 5000."""
+        """Kilos that can be offered: no more than 27000 and no order under 5000."""
         if margen is None:
             return None
         tope = min(float(margen), float(KILOS_MAXIMO_PEDIDO))
@@ -2141,21 +2136,20 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return tope
 
     def piensosPermitidos(self, granja):
-        """Qué se puede pedir ahora, con el mismo criterio que validatePedido.
+        """What can be ordered now, with the same criteria as validatePedido.
 
-        No usa infoGranja: si esa consulta no puede resumir la granja, la pista
-        sigue saliendo del programa y del catálogo.
+        Does not use infoGranja: if that query cannot summarise the farm, the hint
+        still comes from the program and the catalogue.
 
         ENGORDE: {"tipo": "ENGORDE", "piensos": [(codigo, max_kg), ...]}
-          Código oficial del catálogo, sin distinguir mayúsculas, y solo si su
-          Etapa es la del programa. Principal de la etapa actual y, si el Real
-          ya cubre el mínimo, el de la siguiente. Secundario solo de la etapa
-          actual, hasta su Prevista - Real. Sin medicados en la última etapa.
-          max_kg = min(margen de esa etapa, 27000). No se ofrece si queda por
-          debajo de 5000 kg.
-        MADRES: {"tipo": "MADRES", "silos": [(silo, pienso), ...]} sin silos
-          que no tengan pienso.
-        None si no se puede calcular.
+          Official catalogue code, case-insensitive, and only if its Etapa is the
+          program's. Main feed of the current stage and, if Real already covers the
+          minimum, the next one's. Secondary only of the current stage, up to its
+          Prevista - Real. No medicated in the last stage.
+          max_kg = min(stage margin, 27000). Not offered if under 5000 kg.
+        MADRES: {"tipo": "MADRES", "silos": [(silo, pienso), ...]} without silos
+          that have no feed.
+        None if it cannot be computed.
         """
         codigo_granja = _texto(granja)
         tipo = self._tipo_de_programa(codigo_granja)
@@ -2278,28 +2272,27 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return {"tipo": "ENGORDE", "piensos": resultado}
 
     def infoGranja(self, granja):
-        """Datos para el mensaje informativo de la granja (opcional 5).
+        """Data for the farm info message (optional 5).
 
-        No lanza: si Brain falla o faltan datos, devuelve None y el turno sigue.
-        Reutiliza la caché de ``_consultar_programa`` y ``_consultar_lista``.
+        Never raises: if Brain fails or data is missing, returns None and the turn goes on.
+        Reuses the cache of ``_consultar_programa`` and ``_consultar_lista``.
 
         ENGORDE: {"tipo": "ENGORDE", "etapa": int, "pienso": str|None,
                   "pendiente": float|None, "margen": float|None}
-            etapa: la misma que validatePedido (la más alta con Real > 0; si
-            todas están a 0, la 1).
-            pienso: el de esa etapa que el catálogo marca Principal y cuya
-            Etapa del catálogo es esa etapa, si además sale en el programa.
-            None si el catálogo no tiene un principal para la etapa.
-            margen: max(0, máximo de la etapa - Real): lo que admite la etapa
-            aunque lo previsto ya sea poco.
-            pendiente: max(0, Prevista - Real) de la fila de referencia de la
-            etapa (la de mayor Real), la misma que usa validatePedido para
-            limitar los kilos. None si esa fila no se puede leer.
+            etapa: same as validatePedido (highest with Real > 0; if all are 0, 1).
+            pienso: the catalogue's Principal for that stage whose catalogue Etapa is
+            that stage, if it also appears in the program. None if the catalogue has
+            no main feed for the stage.
+            margen: max(0, stage maximum - Real): what the stage admits even if
+            the planned amount is small.
+            pendiente: max(0, Prevista - Real) of the stage's reference row (highest
+            Real), the same validatePedido uses to limit kilos. None if that row
+            cannot be read.
         MADRES: {"tipo": "MADRES", "silos": [(silo, pienso), ...]}
-            El reparto sale de las filas del programa, no de get_farm_silos
-            (ese endpoint solo trae la capacidad).
-        El programa es de la granja, no del lote: varios lotes no cambian
-        la etapa ni el pendiente.
+            The split comes from the program rows, not get_farm_silos (that
+            endpoint only gives the capacity).
+        The program belongs to the farm, not the lot: several lots do not change the
+        stage nor the pending amount.
         """
         try:
             return self._datos_info_granja(granja)
@@ -2374,13 +2367,12 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         }
 
     def _pienso_principal_etapa(self, filas, etapa, piensos):
-        """Código oficial del principal de la etapa, o None.
+        """Official code of the stage's main feed, or None.
 
-        Tiene que estar en las filas de esta etapa y el catálogo tiene que
-        marcarlo Principal con esa misma Etapa. No se sustituye por otro
-        pienso de la etapa si no hay principal: un secundario no se anuncia
-        como principal. Si hay varios, se prefiere el de la fila de referencia
-        (la que aporta el pendiente).
+        It must be in this stage's rows and the catalogue must mark it Principal with
+        that same Etapa. It is not replaced by another feed of the stage if there is no
+        main: a secondary is not announced as main. If there are several, the one on
+        the reference row (the one giving the pending amount) is preferred.
         """
         indice = self._indice_piensos(piensos)
 
@@ -2471,8 +2463,8 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
     # Queries that create nothing: farm filters and order simulation.
     # ------------------------------------------------------------------
     def _info_granjas_filtradas(self):
-        """«¿Qué granjas de madres hay en Lleida?». None si la pregunta no filtra
-        o si nombra una granja concreta (entonces vale la ficha de esa granja)."""
+        """«¿Qué granjas de madres hay en Lleida?». None if the question does not filter
+        or names a specific farm (then that farm's sheet applies)."""
         farms = self.brain_api["get_farms"](vigente_only=False).get("farms") or []
         nombrada = getattr(self, "_granja_consulta", "")
         if nombrada and match_granja(nombrada, farms)["status"] == "ok":
@@ -2521,8 +2513,8 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         )
 
     def _info_simular(self):
-        """«¿Si pido 10.000 de CC-31 a Los Almendros, cabe?». Aplica validatePedido
-        a un pedido hipotético. No crea nada ni toca el pedido en curso."""
+        """«¿Si pido 10.000 de CC-31 a Los Almendros, cabe?». Applies validatePedido
+        to a hypothetical order. Creates nothing and does not touch the order in progress."""
         pedido = self._normalizar_pedido(getattr(self, "_simulacion", None) or {})
         if not pedido["Granja"]:
             en_curso = (self.chatGPTResponse["ModelParms"].get("Pedido") or [{}])[0]
@@ -2617,8 +2609,8 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         )
 
     def _validar_simulado(self, pedido):
-        """validatePedido para una simulación. Con varios lotes activos usa el
-        primero: el lote no cambia si cabe o no."""
+        """validatePedido for a simulation. With several active lots uses the first:
+        the lot does not change whether it fits."""
         res = self.validatePedido(pedido)
         if not res["ok"] and res.get("aclaracion") and res.get("opciones"):
             pedido["LoteGranja"] = _texto(res["opciones"][0])
@@ -2626,7 +2618,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
         return res
 
     def _granja_para_consulta(self, obligatoria, usar_ubicacion=True):
-        """Granja por la que se pregunta; si no dice ninguna, la del pedido en curso."""
+        """Farm being asked about; if none is said, the one of the order in progress."""
         texto = getattr(self, "_granja_consulta", "")
         if not texto:
             pedido = (self.chatGPTResponse["ModelParms"].get("Pedido") or [{}])[0]
@@ -2734,7 +2726,7 @@ class PedidoPiensoAgent(ProgramadosFlow, SanidadFlow, TiempoFlow, Recomendacione
 
 
     def createPedido(self, pedido):
-        """Crea en Brain un pedido ya validado y normalizado (salida de validatePedido)."""
+        """Creates in Brain an already validated and normalised order (output of validatePedido)."""
         lines = [
             {"pienso": linea["Pienso"], "kilos": _kilos_salida(_parse_kilos(r["Kilos"])), "silo": r["Silo"]}
             for linea in pedido["Lineas"]
