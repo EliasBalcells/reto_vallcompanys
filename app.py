@@ -7,6 +7,7 @@ Run locally:
 """
 
 import logging
+import os
 from datetime import datetime
 from urllib.parse import urljoin
 
@@ -157,6 +158,15 @@ def cancel_reminder(reminder_id):
 
 
 def build_pedido_pienso_brain_api():
+    # BRAIN_FUENTE=local: lecturas desde la copia local de Brain (brain_local), p. ej. si
+    # Brain está caído y se quiere ver el panel. No crea pedidos. Sin la variable, Brain real.
+    if os.environ.get("BRAIN_FUENTE", "").lower() == "local":
+        from brain_local import db as brain_local_db
+
+        def create_pedido_local(**_):
+            raise RuntimeError("Modo local (BRAIN_FUENTE=local): no se crean pedidos en Brain.")
+
+        return dict(brain_local_db.api(), create_pedido=create_pedido_local)
     return {
         "get_farms": get_farms,
         "get_farm": get_farm,
