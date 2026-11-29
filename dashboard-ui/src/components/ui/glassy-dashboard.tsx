@@ -908,7 +908,18 @@ const sobrioStyles = `
 .gd-sobrio .gd-dock-top .gd-dock-indicator { background: var(--gd-inner); box-shadow: none; border-radius: 6px; }
 .gd-sobrio .gd-footer { padding: 18px 2px 0; }
 .gd-sobrio .gd-footer > * { background: none; padding: 0; color: var(--gd-muted); font-weight: 500; font-size: 11.5px; }
-.gd-sobrio .gd-table-scroll th { background: var(--gd-inner); font-weight: 600; }
+.gd-sobrio .gd-table-scroll th { background: var(--gd-inner); font-weight: 600; font-size: 12px; padding: 10px 12px; }
+.gd-sobrio .gd-table-scroll td { font-size: 13.5px; padding: 11px 12px; line-height: 1.45; }
+.gd-sobrio .gd-table-scroll td small { font-size: 12px; }
+.gd-sobrio .gd-table-scroll .gd-status { font-size: 11.5px; }
+.gd-sobrio .gd-plan { font-size: 12.5px; }
+.gd-sobrio .gd-tiempo small, .gd-sobrio .gd-personal small { font-size: 12px; }
+.gd-sobrio .gd-work-titlerow strong { font-size: 13.5px; }
+.gd-sobrio .gd-work-detail { font-size: 12.5px; }
+.gd-sobrio .gd-work-meta { font-size: 11.5px; }
+.gd-sobrio .gd-lane header h3 { font-size: 13px; }
+.gd-sobrio .gd-search input, .gd-sobrio .gd-filter select, .gd-sobrio .gd-check { font-size: 13px; }
+.gd-sobrio .gd-search input { width: 190px; }
 .gd-sobrio .gd-streams, .gd-sobrio .gd-lane { background: var(--gd-inner); }
 .gd-sobrio .gd-stack-bar i:first-child { background: var(--gd-series); }
 @media (max-width: 760px) {
@@ -1317,12 +1328,28 @@ const badgeTone = (tone: "teal" | "coral" | "ochre" | "ink"): "teal" | "coral" |
 
 const NO_ORDERS = "Aún no hay pedidos en este periodo. El panel muestra los que crea el agente desde que existe.";
 
+/** Texto comparable: minúsculas y sin acentos («Lérida» encuentra «Lleida» si se escribe sin tilde). */
+const plano = (texto: unknown) => String(texto ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+/** true si todas las palabras buscadas aparecen en alguno de los textos. */
+function coincide(query: string, ...textos: unknown[]) {
+  const palabras = plano(query).split(/\s+/).filter(Boolean);
+  if (!palabras.length) return true;
+  const todo = plano(textos.join(" "));
+  return palabras.every(p => todo.includes(p));
+}
+
+function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (valor: string) => void; placeholder: string }) {
+  return <label className="gd-search"><Search aria-hidden="true" />
+    <input type="search" placeholder={placeholder} aria-label={placeholder} value={value} onChange={event => onChange(event.target.value)} />
+  </label>;
+}
+
 function Activity({ rows, now }: { rows: Row[]; now: Date }) {
   const [query, setQuery] = useState("");
   const [tipo, setTipo] = useState("Todos los tipos");
   const show = rows.filter(row => {
-    const text = [row.p.pedido_id, row.nombre, row.p.granja, ...row.p.lineas.map(l => l.pienso)].join(" ").toLowerCase();
-    return text.includes(query.trim().toLowerCase()) && (tipo === "Todos los tipos" || tipoLabel[row.tipo] === tipo);
+    return coincide(query, row.p.pedido_id, row.nombre, row.p.granja, row.p.observaciones, ...row.p.lineas.map(l => `${l.pienso} silo ${l.silo}`))
+      && (tipo === "Todos los tipos" || tipoLabel[row.tipo] === tipo);
   });
 
   return <Panel title="Pedidos recientes" className="gd-activity" action={
@@ -1359,7 +1386,7 @@ function FarmTable({ granjas }: { granjas: Granja[] }) {
   const [query, setQuery] = useState("");
   const [tipo, setTipo] = useState("Todos los tipos");
   const show = granjas.filter(g =>
-    `${g.granja} ${g.nombre} ${g.localidad}`.toLowerCase().includes(query.trim().toLowerCase())
+    coincide(query, g.granja, g.nombre, g.localidad, ...g.lotes.map(l => `lote ${l.lote}`), ...g.etapas.flatMap(e => e.piensos))
     && (tipo === "Todos los tipos" || (g.tipo === "MADRES" ? "Madres" : "Engorde") === tipo));
   return <Panel title="Granjas vigentes" subtitle="Lotes activos, silos y avance de la etapa actual" className="gd-activity" action={
     <div className="gd-table-tools">
@@ -1459,8 +1486,15 @@ function Personal({ gente }: { gente: Presente[] }) {
 }
 
 function EstadoGranjas({ data }: { data: DashboardData }) {
-  const granjas = data.granjas;
-  return <Panel title="Salud, tiempo, consumo y personal" subtitle="Libro sanitario, previsión real de Open-Meteo, consumo por animal, quién ha fichado (Tempo, datos simulados) y recomendación de hoy" className="gd-activity">
+  const [query, setQuery] = useState("");
+  const granjas = data.granjas.filter(g => coincide(query,
+    g.granja, g.nombre, g.localidad,
+    ...(data.sanidad?.find(x => x.granja === g.granja)?.incidencias ?? []).map(i => `${i.descripcion} ${i.sospecha}`),
+    ...(data.presentes ?? []).filter(p => p.granja === g.granja).map(p => `${p.nombre} ${p.puesto}`),
+    ...(data.recomendaciones?.find(x => x.granja === g.granja)?.acciones ?? []),
+    nivelLabel[data.recomendaciones?.find(x => x.granja === g.granja)?.nivel ?? ""] ?? ""));
+  return <Panel title="Salud, tiempo, consumo y personal" subtitle="Libro sanitario, previsión real de Open-Meteo, consumo por animal, quién ha fichado (Tempo, datos simulados) y recomendación de hoy" className="gd-activity"
+    action={<div className="gd-table-tools"><SearchBox value={query} onChange={setQuery} placeholder="Buscar granja o persona" /></div>}>
     <div className="gd-table-scroll">
       <table><thead><tr><th scope="col">Granja</th><th scope="col">Salud</th><th scope="col">Tiempo (3 días)</th><th scope="col">Consumo</th><th scope="col">Personal</th><th scope="col">Hoy</th></tr></thead>
         <tbody>{granjas.map(g => {
@@ -1486,7 +1520,7 @@ function EstadoGranjas({ data }: { data: DashboardData }) {
         })}</tbody>
       </table>
     </div>
-    {granjas.length === 0 && <p className="gd-empty" role="status">No hay datos de granjas todavía.</p>}
+    {granjas.length === 0 && <p className="gd-empty" role="status">{data.granjas.length === 0 ? "No hay datos de granjas todavía." : "Ninguna granja coincide con la búsqueda."}</p>}
   </Panel>;
 }
 
@@ -1525,6 +1559,7 @@ function Proyeccion({ s }: { s: PlanSilo }) {
 function SilosView({ data, now }: { data: DashboardData; now: Date }) {
   const [granja, setGranja] = useState("Todas las granjas");
   const [soloAlertas, setSoloAlertas] = useState(false);
+  const [query, setQuery] = useState("");
   const planes = data.silos ?? [];
   const todos = planes.flatMap(g => g.silos);
   const kgTotal = todos.reduce((t, x) => t + x.kg, 0);
@@ -1533,7 +1568,8 @@ function SilosView({ data, now }: { data: DashboardData; now: Date }) {
   const libre7 = todos.reduce((t, x) => t + (x.libre_en["7"] ?? x.libre), 0);
   const visibles = planes
     .filter(g => granja === "Todas las granjas" || g.nombre === granja)
-    .map(g => ({ ...g, silos: soloAlertas ? g.silos.filter(x => x.estado !== "ok") : g.silos }))
+    .map(g => ({ ...g, silos: g.silos.filter(x => (!soloAlertas || x.estado !== "ok")
+      && coincide(query, g.nombre, g.localidad, `silo ${x.silo}`, x.pienso, estadoSilo[x.estado]?.label)) }))
     .filter(g => g.silos.length > 0);
   return <div className="gd-analytics">
     <div className="gd-metric-grid">
@@ -1544,6 +1580,7 @@ function SilosView({ data, now }: { data: DashboardData; now: Date }) {
     </div>
     <Panel title="Planificación por silo" subtitle="Nivel actual, cuándo se vacía a este ritmo, espacio libre previsto y qué pedir. Estimación con stock simulado: Brain no da el nivel real."
       className="gd-activity" action={<div className="gd-table-tools">
+        <SearchBox value={query} onChange={setQuery} placeholder="Buscar granja, silo o pienso" />
         <label className="gd-filter"><Filter aria-hidden="true" /><select aria-label="Filtrar por granja" value={granja} onChange={e => setGranja(e.target.value)}>
           {["Todas las granjas", ...planes.map(g => g.nombre)].map(n => <option key={n}>{n}</option>)}
         </select></label>
@@ -1690,9 +1727,12 @@ function FarmsView({ model, data }: { model: Model; data: DashboardData }) {
 }
 
 function MensajesPanel({ data }: { data: DashboardData }) {
-  const lista = data.mensajes ?? [];
+  const [query, setQuery] = useState("");
   const nombre = (codigo: string | null) => codigo ? data.granjas.find(g => g.granja === codigo)?.nombre ?? codigo : "—";
-  return <Panel title="Mensajes al personal" subtitle="Enviados por voz desde el reloj. Se entregan al momento si la persona ha fichado, o cuando fiche la entrada. Mensajería simulada." className="gd-activity">
+  const todos = data.mensajes ?? [];
+  const lista = todos.filter(m => coincide(query, m.destinatario, m.texto, nombre(m.granja), m.estado));
+  return <Panel title="Mensajes al personal" subtitle="Enviados por voz desde el reloj. Se entregan al momento si la persona ha fichado, o cuando fiche la entrada. Mensajería simulada." className="gd-activity"
+    action={<div className="gd-table-tools"><SearchBox value={query} onChange={setQuery} placeholder="Buscar persona o mensaje" /></div>}>
     <div className="gd-table-scroll">
       <table><thead><tr><th scope="col">Enviado</th><th scope="col">Para</th><th scope="col">Granja</th><th scope="col">Mensaje</th><th scope="col">Estado</th></tr></thead>
         <tbody>{lista.map(m => <tr key={m.id}>
@@ -1706,12 +1746,14 @@ function MensajesPanel({ data }: { data: DashboardData }) {
         </tr>)}</tbody>
       </table>
     </div>
-    {lista.length === 0 && <p className="gd-empty" role="status">Aún no se ha enviado ningún mensaje. Prueba con el reloj: «Dile a Marta Ribes que revise el silo 2».</p>}
+    {lista.length === 0 && todos.length > 0 && <p className="gd-empty" role="status">Ningún mensaje coincide con la búsqueda.</p>}
+    {todos.length === 0 && <p className="gd-empty" role="status">Aún no se ha enviado ningún mensaje. Prueba con el reloj: «Dile a Marta Ribes que revise el silo 2».</p>}
   </Panel>;
 }
 
 function OperationsView({ work, inspect, data }: { work: WorkItem[]; inspect: (item: WorkItem) => void; data: DashboardData }) {
   const [filter, setFilter] = useState<WorkStatus | "Todas las columnas">("Todas las columnas");
+  const [query, setQuery] = useState("");
   const count = (status: WorkStatus) => work.filter(item => item.status === status).length;
   const lanes = filter === "Todas las columnas" ? workStatuses : [filter];
   return <div className="gd-analytics">
@@ -1722,13 +1764,15 @@ function OperationsView({ work, inspect, data }: { work: WorkItem[]; inspect: (i
       <Metric title="Pedidos recientes" icon={<Zap />} value={count("Pedidos recientes")} detail="últimos creados" />
     </div>
     <Panel title="Panel de trabajo" subtitle="Alarmas programadas, pedidos recientes y granjas que piden atención."
-      className="gd-board" action={<label className="gd-filter"><Filter aria-hidden="true" />
+      className="gd-board" action={<div className="gd-table-tools">
+        <SearchBox value={query} onChange={setQuery} placeholder="Buscar en avisos" />
+        <label className="gd-filter"><Filter aria-hidden="true" />
         <select aria-label="Filtrar columnas" value={filter} onChange={event => setFilter(event.target.value as WorkStatus | "Todas las columnas")}>
           {["Todas las columnas", ...workStatuses].map(status => <option key={status}>{status}</option>)}
-        </select></label>}>
+        </select></label></div>}>
       <div className="gd-lanes" data-filtered={filter !== "Todas las columnas"}>
         {lanes.map(lane => {
-          const items = work.filter(item => item.status === lane);
+          const items = work.filter(item => item.status === lane && coincide(query, item.name, item.description, item.owner, item.tool));
           return <section className="gd-lane" key={lane} aria-label={lane}>
             <header><i data-tone={statusStyle[lane].tone} aria-hidden="true">{statusStyle[lane].icon}</i><h3>{lane}</h3><span>{items.length}</span></header>
             {items.map(item => <button className="gd-work-item" type="button" onClick={() => inspect(item)} key={item.id}>
