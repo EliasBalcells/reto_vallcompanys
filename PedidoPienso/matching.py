@@ -1,4 +1,4 @@
-"""Resolucion de nombres y numeros hablados a codigos oficiales."""
+"""Resolves spoken names and numbers to official codes."""
 
 import difflib
 import re
@@ -25,7 +25,7 @@ _FILLER = {"granja", "la", "el", "de", "del", "pienso", "silo", "numero", "n", "
 
 
 def normalize(text):
-    """Normaliza texto: minusculas, sin acentos, espacios y numeros."""
+    """Normalises text: lowercase, no accents, spaces and numbers."""
     if text is None:
         return ""
     text = unicodedata.normalize("NFKD", str(text))
@@ -151,12 +151,12 @@ def _resolve(query, items, code_key, name_key=None, numeric=False):
 
 
 def match_granja(texto, farms):
-    """Resuelve una granja por codigo, numero hablado o nombre."""
+    """Resolves a farm by code, spoken number or name."""
     return _resolve(texto, farms, "Granja", "Nombre", numeric=True)
 
 
 def match_pienso(texto, piensos):
-    """Resuelve un pienso por codigo, descripcion o digitos compartidos."""
+    """Resolves a feed by code, description or shared digits."""
     if texto is None or not str(texto).strip() or not piensos:
         return _response("none")
 
@@ -175,7 +175,7 @@ def match_pienso(texto, piensos):
             code = str(item["Pienso"])
             code_digits = re.sub(r"\D", "", code)
             if code_digits and int(code_digits) == int(query_digits) and code not in digit_matches:
-                digit_matches.append(code)  # el catálogo repite códigos: sin duplicados
+                digit_matches.append(code)  # the catalogue repeats codes: no duplicates
         residual = _stripped(re.sub(r"\d+", " ", query_norm))
         if residual:
             matching_items = [
@@ -194,5 +194,5 @@ def match_pienso(texto, piensos):
 
 
 def match_silo(texto, silos):
-    """Resuelve un silo entero por su numero oficial."""
+    """Resolves a whole silo by its official number."""
     return _resolve(texto, silos, "Silo", numeric=True)

@@ -12,13 +12,13 @@ class TiempoFlow:
     """Weather alerts and the daily report."""
 
     # ------------------------------------------------------------------
-    # Alertas de tiempo (Open-Meteo) y parte del día (funcionalidades adicionales).
+    # Weather alerts (Open-Meteo) and the daily report (extra features).
     # ------------------------------------------------------------------
     def _granjas_vigentes(self):
         return [f for f in self.brain_api["get_farms"]().get("farms") or [] if f.get("Vigente") is not False]
 
     def _alertas_tiempo(self, farms, dias):
-        """{granja: [alertas]}. Una sola llamada a Open-Meteo para todas las localidades."""
+        """{farm: [alerts]}. A single Open-Meteo call for all the locations."""
         try:
             tiempo.precargar([f.get("Localidad") for f in farms])
         except Exception as exc:
@@ -64,7 +64,7 @@ class TiempoFlow:
         return texto, voz
 
     def _resumen_alertas(self, farms, por_granja, maximo=3):
-        """Agrupa por riesgo y día: «Mañana helada en El Encinar (Segovia) y …»."""
+        """Groups by risk and day: «Mañana helada en El Encinar (Segovia) y …»."""
         grupos = {}
         for farm in farms:
             for a in por_granja.get(farm["Granja"]) or []:
@@ -82,7 +82,7 @@ class TiempoFlow:
         return " ".join(frases), voz
 
     def _parte_del_dia(self):
-        """Resumen corto de todo: sanidad, tiempo, programados y pedidos de hoy."""
+        """Short summary of everything: health, weather, scheduled and today's orders."""
         partes, voz = [], []
         farms = []
         try:
@@ -90,7 +90,7 @@ class TiempoFlow:
         except Exception as exc:
             self.log("parte: granjas no disponibles: %s", exc)
 
-        # Sanidad: incidencias abiertas y bajas por encima de lo normal.
+        # Health: open incidents and deaths above normal.
         try:
             abiertas = sanidad.incidencias_abiertas()
             con_alerta = []
@@ -110,7 +110,7 @@ class TiempoFlow:
         except Exception as exc:
             self.log("parte: sanidad no disponible: %s", exc)
 
-        # Tiempo: alertas de hoy y mañana.
+        # Weather: today's and tomorrow's alerts.
         if farms:
             por_granja = self._alertas_tiempo(farms, 2)
             if any(v is not None for v in por_granja.values()):
@@ -119,7 +119,7 @@ class TiempoFlow:
                 if voz_tiempo:
                     voz.append(voz_tiempo.rstrip(".").lower())
 
-        # Personal presente (fichajes simulados de Tempo).
+        # Staff present (simulated Tempo clock-ins).
         if farms:
             try:
                 gente = presencia.presentes(farms)
@@ -142,7 +142,7 @@ class TiempoFlow:
         except Exception as exc:
             self.log("parte: programados no disponibles: %s", exc)
 
-        # Pedidos creados hoy (registro del panel).
+        # Orders created today (dashboard log).
         try:
             from dashboard import store
 

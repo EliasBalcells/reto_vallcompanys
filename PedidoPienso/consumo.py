@@ -1,9 +1,9 @@
-"""Previsión de consumo por animal a partir de los datos reales de Brain.
+"""Per-animal consumption forecast from real Brain data.
 
-Usa el lote activo (animales y fecha de entrada) y el programa (Prevista y Real
-por etapa). Descuenta las bajas apuntadas en el libro sanitario. La previsión
-supone el ritmo medio desde la entrada del lote: es una estimación, porque el
-consumo real crece con la edad de los animales.
+Uses the active lot (animals and entry date) and the program (Prevista and Real
+per stage). Deducts the deaths recorded in the health book. The forecast assumes
+the average pace since the lot entered: it is an estimate, because real
+consumption grows with the animals' age.
 """
 from datetime import date, datetime
 
@@ -25,9 +25,9 @@ def _entero(valor):
 
 
 def calcular(brain_api, granja, hoy=None):
-    """Dict con el consumo de la granja, o None si no hay lote activo.
+    """Dict with the farm's consumption, or None if there is no active lot.
 
-    Claves: tipo, lote, animales, bajas, vivos, dias, y en ENGORDE además:
+    Keys: tipo, lote, animales, bajas, vivos, dias, and for ENGORDE also:
     real_total, prevista_total, kg_animal, kg_animal_dia, kg_granja_dia,
     kg_previstos_animal, pendiente_total, dias_ciclo, etapa, pendiente_etapa,
     dias_etapa, pienso_siguiente.

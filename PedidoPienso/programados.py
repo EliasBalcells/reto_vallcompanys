@@ -1,13 +1,13 @@
-"""Pedidos programados: se confirman ahora y este servidor los crea a su hora.
+"""Scheduled orders: confirmed now and created by this server at their time.
 
-Brain no programa pedidos ni avisa al reloj por su cuenta, así que:
-- el pedido confirmado se guarda en un SQLite local con la hora de creación;
-- un hilo de app.py (iniciar_planificador) revisa cada pocos segundos los vencidos;
-- a su hora se vuelve a validar con validatePedido() y, si sigue siendo válido,
-  se crea con createPedido(). Si no, queda «fallido» con el motivo.
-El resultado se consulta por voz («¿qué pedidos tengo programados?») y en el panel.
+Brain does not schedule orders nor notify the watch on its own, so:
+- the confirmed order is stored in a local SQLite with its creation time;
+- a thread started from app.py (iniciar_planificador) checks due ones every few seconds;
+- at its time it is validated again with validatePedido() and, if still valid,
+  created with createPedido(). Otherwise it is left «fallido» with the reason.
+The result is queried by voice («¿qué pedidos tengo programados?») and in the dashboard.
 
-Ruta de la base de datos: PROGRAMADOS_DB (por defecto dashboard/data/programados.sqlite3).
+Database path: PROGRAMADOS_DB (default dashboard/data/programados.sqlite3).
 """
 import json
 import os
@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS programados (
 
 
 def _ahora():
-    """Hora de España sin zona (como la que lleva el prompt del LLM)."""
+    """Spanish time without timezone (like the one in the LLM prompt)."""
     try:
         from zoneinfo import ZoneInfo
 
@@ -73,7 +73,7 @@ def _consulta(sql, args=(), escribir=False):
 
 
 def interpretar(texto, ahora=None):
-    """«YYYY-MM-DD HH:MM» -> (datetime, None) o (None, mensaje de error)."""
+    """«YYYY-MM-DD HH:MM» -> (datetime, None) or (None, error message)."""
     ahora = ahora or _ahora()
     try:
         momento = datetime.strptime(str(texto).strip()[:16], FORMATO)
@@ -99,7 +99,7 @@ def _kilos(pedidos):
 
 
 def programar(pedidos, ejecutar, fecha_auto):
-    """Guarda pedidos ya validados para crearlos en `ejecutar`. Devuelve el id."""
+    """Stores already validated orders to create them at `ejecutar`. Returns the id."""
     cur = _consulta(
         "INSERT INTO programados (creado, ejecutar, granja, kilos, pedidos, fecha_auto, estado) "
         "VALUES (?, ?, ?, ?, ?, ?, 'pendiente')",
@@ -133,7 +133,7 @@ def listar(estado=None, granja=None, limit=50):
 
 
 def recientes(limit=5):
-    """Los últimos que ya se han resuelto (creados, fallidos o cancelados)."""
+    """The latest ones already resolved (created, failed or cancelled)."""
     filas = _consulta(
         "SELECT * FROM programados WHERE estado != 'pendiente' ORDER BY ejecutado DESC, id DESC LIMIT ?",
         (int(limit),),
@@ -144,7 +144,7 @@ def recientes(limit=5):
 
 
 def cancelar(programado_id):
-    """True si estaba pendiente y se ha cancelado."""
+    """True if it was pending and has been cancelled."""
     cur = _consulta(
         "UPDATE programados SET estado = 'cancelado', ejecutado = ? WHERE id = ? AND estado = 'pendiente'",
         (_ahora().strftime(FORMATO), int(programado_id)),
@@ -162,7 +162,7 @@ def _marcar(programado_id, estado, resultado):
 
 
 def _reclamar(programado_id):
-    """Pasa de pendiente a ejecutando de forma atómica: nunca se crea dos veces."""
+    """Moves from pending to running atomically: never created twice."""
     cur = _consulta(
         "UPDATE programados SET estado = 'ejecutando' WHERE id = ? AND estado = 'pendiente'",
         (int(programado_id),),
@@ -172,7 +172,7 @@ def _reclamar(programado_id):
 
 
 def ejecutar_vencidos(brain_api, ahora=None, logger=None):
-    """Crea los programados cuya hora ya ha llegado. Devuelve cuántos ha tratado."""
+    """Creates the scheduled ones whose time has come. Returns how many it handled."""
     from PedidoPienso.PedidoPiensoAgent import PedidoPiensoAgent, fecha_entrega
 
     ahora = ahora or _ahora()
@@ -189,7 +189,7 @@ def ejecutar_vencidos(brain_api, ahora=None, logger=None):
             trozos = []
             for pedido in pedidos:
                 if fila["fecha_auto"]:
-                    # La entrega se calcula desde el momento real de creación.
+                    # The delivery is computed from the real creation time.
                     pedido["FechaPedido"] = fecha_entrega(None, ahora=ahora) or pedido["FechaPedido"]
                 resultado = agente.validatePedido(pedido)
                 if not resultado["ok"]:
@@ -214,7 +214,7 @@ def ejecutar_vencidos(brain_api, ahora=None, logger=None):
 
 
 def iniciar_planificador(brain_api_factory, logger=None, intervalo=20):
-    """Hilo de fondo que crea los pedidos programados a su hora."""
+    """Background thread that creates scheduled orders at their time."""
 
     def bucle():
         while True:

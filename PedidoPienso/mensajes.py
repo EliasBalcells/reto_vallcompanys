@@ -1,12 +1,11 @@
-"""Mensajes del granjero a otros trabajadores (SIMULADO).
+"""Messages from the farmer to other workers (SIMULATED).
 
-No hay un canal real hacia otros relojes o móviles: Brain solo admite nuestro reloj.
-Los mensajes se guardan en la base local (brain_local) y los destinatarios son las
-personas ficticias de la réplica de Tempo (PedidoPienso/presencia.py):
+There is no real channel to other watches or phones: Brain only accepts our watch.
+Messages are stored in the local database (brain_local) and the recipients are the
+fictional people of the Tempo replica (PedidoPienso/presencia.py):
 
-- si el destinatario está presente (último marcaje en el fichador maestro = entrada),
-  se le entrega al momento;
-- si no, queda pendiente y se le entrega cuando fiche una entrada.
+- if the recipient is present (last clock mark = entry), it is delivered at once;
+- otherwise it stays pending and is delivered when they clock in.
 """
 import re
 from datetime import datetime
@@ -51,7 +50,7 @@ def _tokens(texto):
 
 
 def buscar_persona(texto, farms):
-    """Empleados cuyo nombre encaja con lo dicho («Marta», «Marta Ribes», «la doctora Llorens»)."""
+    """Employees whose name matches what was said («Marta», «Marta Ribes», «la doctora Llorens»)."""
     buscados = _tokens(texto)
     if not buscados:
         return []
@@ -64,9 +63,9 @@ def buscar_persona(texto, farms):
 
 
 def destinatarios(farms, para="", rol="", granja=None, ahora=None):
-    """Resuelve a quién va el mensaje. Devuelve (lista de empleados, aclaración o None).
+    """Resolves who the message is for. Returns (list of employees, clarification or None).
 
-    rol: «presente» (quien esté en la granja), «responsable», «veterinario» o vacío (por nombre).
+    rol: «presente» (whoever is on the farm), «responsable», «veterinario» or empty (by name).
     """
     ahora = ahora or datetime.now()
     rol = normalize(rol)
@@ -86,7 +85,7 @@ def destinatarios(farms, para="", rol="", granja=None, ahora=None):
         gente = presencia.presentes(farms, granja, ahora)
         if gente:
             return [dict(id=p["id"], nombre=p["nombre"], puesto=p["puesto"], granja_base=p["granja"]) for p in gente], None
-        # Nadie fichado: al responsable, que lo verá al entrar.
+        # Nobody clocked in: to the manager, who will see it on arrival.
         return destinatarios(farms, rol="responsable", granja=granja, ahora=ahora)
     if not para:
         return [], "¿A quién se lo envío?"
@@ -102,7 +101,7 @@ def destinatarios(farms, para="", rol="", granja=None, ahora=None):
 
 
 def enviar(farms, destinatarios_, texto, granja=None, ahora=None):
-    """Guarda el mensaje para cada destinatario y lo entrega si ya está presente."""
+    """Stores the message for each recipient and delivers it if already present."""
     ahora = ahora or datetime.now()
     presentes = {p["id"]: p for p in presencia.presentes(farms, ahora=ahora)}
     salida = []
@@ -127,7 +126,7 @@ def enviar(farms, destinatarios_, texto, granja=None, ahora=None):
 
 
 def entregar_pendientes(farms, ahora=None):
-    """Entrega los pendientes cuyo destinatario ha fichado una entrada después de enviarse."""
+    """Delivers the pending ones whose recipient clocked in after it was sent."""
     ahora = ahora or datetime.now()
     presencia.sincronizar(farms, ahora)
     conn = _conn()
@@ -157,7 +156,7 @@ def listar(farms, limite=30, ahora=None):
 
 
 def ultimo_a(farms, para, ahora=None):
-    """Último mensaje enviado a una persona (para «¿ha recibido Marta el mensaje?»)."""
+    """Last message sent to a person (for «¿ha recibido Marta el mensaje?»)."""
     encajan = buscar_persona(para, farms)
     if len(encajan) != 1:
         return None, encajan
@@ -172,6 +171,6 @@ def ultimo_a(farms, para, ahora=None):
 
 
 def limpiar_texto(texto):
-    """Quita comillas y el «que» inicial: «que revise el silo 2» -> «revise el silo 2»."""
+    """Strips quotes and the leading «que»: «que revise el silo 2» -> «revise el silo 2»."""
     t = str(texto or "").strip().strip("«»\"'").strip()
     return re.sub(r"^(que|de que)\s+", "", t, flags=re.IGNORECASE)

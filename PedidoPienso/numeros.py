@@ -13,19 +13,19 @@ _UNIDAD_KILO = re.compile(r"\b(kilos?|kilogramos?|kg|kgs)\b")
 
 
 def kilos_hablados(valor):
-    """Kilos a partir de lo que dice el usuario, o None si no se entiende.
+    """Kilos from what the user says, or None if not understood.
 
     «6000», «6.000», «seis mil», «5 toneladas», «5,5 t», «8 tn»,
     «dos toneladas y media», «media tonelada», «tonelada y media».
-    Red de seguridad por si el LLM no convierte las unidades.
+    Safety net in case the LLM does not convert the units.
     """
     if isinstance(valor, (int, float)) and not isinstance(valor, bool):
         return valor
     texto = _texto(valor).lower()
     if not texto:
         return None
-    # normalize() quita la puntuación: antes se resuelven los separadores.
-    # «6.000» es punto de millares; «5,5» o «5.5» es decimal.
+    # normalize() strips punctuation: resolve the separators first.
+    # «6.000» is a thousands dot; «5,5» or «5.5» is a decimal.
     texto = re.sub(r"(\d)\.(\d{3})\b", r"\1\2", texto)
     texto = re.sub(r"(\d)[.,](\d)", r"\1xdecx\2", texto)
     t = normalize(texto).replace("xdecx", ".")
@@ -36,7 +36,7 @@ def kilos_hablados(valor):
     if re.fullmatch(r"\s*(una?\s+)?media\s*", t):
         return 500 if factor == 1000 else None
     if factor == 1000 and not t.strip():
-        return 1500 if media else 1000  # «tonelada y media», «tonelada»
+        return 1500 if media else 1000  # «tonelada y media», «tonelada» (one ton and a half / one ton)
     t = re.sub(r"\buna?\b", "1", t)
     t = re.sub(r"\s+", " ", t).strip()
     m = re.fullmatch(r"(\d+(?:\.\d+)?)(?: (mil))?", t)
@@ -51,9 +51,9 @@ def kilos_hablados(valor):
     return int(kilos) if float(kilos).is_integer() else kilos
 
 
-# Un límite calculado con flotantes (p. ej. Prevista * 1.4) no debe rechazarse
-# por un resto binario ínfimo. El ejemplo de la guía (25000, 25 %, 40 %) cae
-# en 18750 y 35000 exactos; la tolerancia cubre el resto de porcentajes.
+# A limit computed with floats (e.g. Prevista * 1.4) must not be rejected for a
+# tiny binary remainder. The guide's example (25000, 25 %, 40 %) lands on exactly
+# 18750 and 35000; the tolerance covers the other percentages.
 _TOLERANCIA_KG = 1e-6
 
 
@@ -89,7 +89,7 @@ def _es_numero(valor):
 
 
 def _parse_kilos(valor):
-    """Convierte los kilos de una línea. None si no son un número finito."""
+    """Converts the kilos of a line. None if not a finite number."""
     if isinstance(valor, bool) or valor is None:
         return None
     if isinstance(valor, (int, float)):
@@ -98,8 +98,8 @@ def _parse_kilos(valor):
         texto = valor.strip().replace(" ", "")
         if not texto:
             return None
-        # Una coma decimal («6000,5»). No se interpreta el punto de millares:
-        # «6.000» sería 6 kg y lo rechazará el mínimo, no un código inventado.
+        # A decimal comma («6000,5»). The thousands dot is not interpreted:
+        # «6.000» would be 6 kg and the minimum rejects it, not an invented code.
         if texto.count(",") == 1 and "." not in texto:
             texto = texto.replace(",", ".")
         try:
@@ -114,7 +114,7 @@ def _parse_kilos(valor):
 
 
 def _entero(valor):
-    """Entero exacto, o None. «02» y 2 valen 2. Un bool no es un silo."""
+    """Exact integer, or None. «02» and 2 both mean 2. A bool is not a silo."""
     if isinstance(valor, bool) or valor is None:
         return None
     if isinstance(valor, int):
@@ -135,7 +135,7 @@ def _entero(valor):
 
 
 def _numero(valor):
-    """Número finito de un campo de programa (Prevista, Real, desvíos)."""
+    """Finite number from a program field (Prevista, Real, deviations)."""
     if isinstance(valor, bool) or valor is None:
         return None
     if isinstance(valor, (int, float)):

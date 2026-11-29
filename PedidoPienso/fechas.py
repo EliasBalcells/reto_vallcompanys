@@ -30,7 +30,7 @@ _MESES = {
 
 
 def _momento_madrid(ahora):
-    """Hora de España. Un datetime ingenuo se interpreta como Madrid."""
+    """Spanish time. A naive datetime is read as Madrid time."""
     zona = ZoneInfo("Europe/Madrid") if ZoneInfo is not None else None
     if ahora is None:
         if zona is None:
@@ -48,23 +48,23 @@ def _momento_madrid(ahora):
 
 
 def _antes_del_corte(momento):
-    """True antes de las 13:00. Las 13:00 en punto ya es a partir del corte."""
+    """True before 13:00. Exactly 13:00 is already past the cut-off."""
     return (momento.hour, momento.minute, momento.second, momento.microsecond) < (13, 0, 0, 0)
 
 
 def _siguiente_laborable(fecha):
-    """Sábado o domingo pasan al lunes. Un laborable se queda igual."""
+    """Saturday or Sunday move to Monday. A working day stays."""
     while fecha.weekday() >= 5:
         fecha += timedelta(days=1)
     return fecha
 
 
 def _entrega_automatica(momento):
-    """Día de entrega cuando el usuario no indica fecha.
+    """Delivery day when the user gives no date.
 
-    Antes de las 13:00, el día siguiente; a partir de las 13:00, el otro.
-    Si cae en fin de semana, el lunes. El viernes es la excepción: lunes
-    antes del corte y martes a partir del corte.
+    Before 13:00, the next day; from 13:00, the day after.
+    A weekend moves to Monday. Friday is the exception: Monday
+    before the cut-off and Tuesday after it.
     """
     hoy = momento.date()
     if hoy.weekday() == 4:
@@ -74,7 +74,7 @@ def _entrega_automatica(momento):
 
 
 def _ajustar_finde_usuario(fecha, momento):
-    """Una fecha pedida en sábado o domingo se mueve según la hora del pedido."""
+    """A date asked for on a weekend moves depending on the order time."""
     if fecha.weekday() < 5:
         return fecha
     dias_hasta_lunes = 2 if fecha.weekday() == 5 else 1
@@ -92,7 +92,7 @@ def _fecha_de_partes(anio, mes, dia):
 
 
 def _dia_del_mes(dia, momento):
-    """Día N del mes en curso, o la siguiente vez que ese día existe."""
+    """Day N of the current month, or the next time that day exists."""
     if not 1 <= dia <= 31:
         return None
     hoy = momento.date()
@@ -109,7 +109,7 @@ def _dia_del_mes(dia, momento):
 
 
 def _buscar_fecha(texto, momento):
-    """Primera fecha reconocible del texto, ya ajustada si cae en fin de semana."""
+    """First recognisable date in the text, already adjusted if it falls on a weekend."""
     encontrados = []
 
     def anotar(inicio, fin, fecha):
@@ -151,14 +151,13 @@ def _buscar_fecha(texto, momento):
 
 
 def fecha_entrega(texto_usuario, ahora=None):
-    """Fecha de entrega YYYYMMDD según las reglas del reto, o None.
+    """Delivery date YYYYMMDD following the challenge rules, or None.
 
-    ``texto_usuario`` vacío calcula la entrega automática con la hora de
-    España y el corte de las 13:00. Si el texto trae una fecha (YYYYMMDD,
-    DD/MM/AAAA, «día 25», «mañana»…), se respeta si es laborable; sábado y
-    domingo pasan al lunes antes de las 13:00 y al martes a partir de esa
-    hora. ``ahora`` es un datetime inyectable; si es ingenuo, es hora de Madrid.
-    None si el texto no contiene una fecha reconocible.
+    An empty ``texto_usuario`` gives the automatic delivery from Spanish time
+    and the 13:00 cut-off. A date in the text (YYYYMMDD, DD/MM/YYYY, «día 25»,
+    «mañana»…) is kept if it is a working day; Saturday and Sunday move to
+    Monday before 13:00 and to Tuesday from then on. ``ahora`` is an injectable
+    datetime; a naive one is Madrid time. None if the text has no recognisable date.
     """
     try:
         momento = _momento_madrid(ahora)
@@ -174,7 +173,7 @@ def fecha_entrega(texto_usuario, ahora=None):
 
 
 def _es_fecha_laborable(texto):
-    """True si es YYYYMMDD de un lunes a viernes que existe en el calendario."""
+    """True if it is a YYYYMMDD Monday-to-Friday date that exists in the calendar."""
     bruto = _texto(texto)
     if not re.fullmatch(r"\d{8}", bruto):
         return False
@@ -186,5 +185,5 @@ _DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 
 
 def _cuando(momento):
-    """«sáb 29/11 a las 08:00» para un pedido programado."""
+    """«sáb 29/11 a las 08:00» for a scheduled order."""
     return f"{_DIAS_SEMANA[momento.weekday()]} {momento:%d/%m} a las {momento:%H:%M}"

@@ -5,22 +5,22 @@ import re
 from PedidoPienso.numeros import _numero, _texto
 
 
-# Límites inclusivos de la regla 8. Por encima de 27000 kg el pedido se parte
-# en varias entregas y cada una vuelve a pasar por estas reglas.
+# Inclusive limits of rule 8. Above 27000 kg the order is split into several
+# deliveries and each one goes through these rules again.
 KILOS_MINIMO_PEDIDO = 5000
 
 
 KILOS_MAXIMO_PEDIDO = 27000
 
 
-# Una granja por pedido. Se parten códigos escritos juntos («0001, 0002» o
-# «0001 y 0002»). No se parte por guion ni por barra: un código oficial no
-# lleva esos separadores en los ejemplos, y una barra podría ser parte del código.
+# One farm per order. Codes written together are split («0001, 0002» or
+# «0001 y 0002»). Not split on dash or slash: official codes in the examples
+# carry no such separators, and a slash could be part of the code.
 _SEPARADOR_GRANJAS = re.compile(r"\s*(?:,|;|\sy\s)\s*", re.IGNORECASE)
 
 
 def _rechazo(codigo, motivo, voz, campo=None, opciones=None, contexto=None, aclaracion=False):
-    """Resultado de negocio no válido. No crea el pedido ni cierra el agente."""
+    """Invalid business result. Does not create the order nor close the agent."""
     return {
         "ok": False,
         "codigo": codigo,
@@ -57,7 +57,7 @@ def _suma_grupos(grupos):
 
 
 def _lista_silos(silos):
-    """['1'] -> 'en el silo 1'; ['1', '3'] -> 'en los silos 1 y 3'."""
+    """['1'] -> 'en el silo 1'; ['1', '3'] -> 'en los silos 1 y 3' (spoken Spanish)."""
     if len(silos) == 1:
         return f"en el silo {silos[0]}"
     return f"en los silos {', '.join(silos[:-1])} y {silos[-1]}"
@@ -82,18 +82,18 @@ def _unir_opciones(opciones, limite=8):
 
 
 def _circuito_pienso(ficha):
-    """Etapa null (o ausente) es MADRES. Cualquier etapa informada es ENGORDE."""
+    """A null (or missing) stage means MADRES. Any given stage means ENGORDE."""
     if ficha.get("Etapa") is None:
         return "MADRES"
     return "ENGORDE"
 
 
 def _limites_fila(fila):
-    """Mínimo y máximo de una fila ENGORDE.
+    """Minimum and maximum of an ENGORDE row.
 
-    mínimo = Prevista * (1 - DesvioInf / 100)
-    máximo = Prevista * (1 + Desvio / 100)
-    La división es real (`/`), no entera.
+    minimum = Prevista * (1 - DesvioInf / 100)
+    maximum = Prevista * (1 + Desvio / 100)
+    The division is real (`/`), not integer.
     """
     prevista = _numero(fila.get("Prevista"))
     real = _numero(fila.get("Real"))
@@ -110,10 +110,10 @@ def _limites_fila(fila):
 
 
 def _fila_de_referencia(filas):
-    """Fila de la etapa de la que salen Prevista, Real y los desvíos.
+    """Row of the stage that provides Prevista, Real and the deviations.
 
-    Es la de mayor Real; si empatan, la primera. ``_limites_de_etapa`` y el
-    pendiente del mensaje informativo leen esta misma fila.
+    The one with the highest Real; on a tie, the first. ``_limites_de_etapa`` and
+    the pending amount of the info message read this same row.
     """
     elegida = None
     real_elegido = None
@@ -130,11 +130,11 @@ def _fila_de_referencia(filas):
 
 
 def _limites_de_etapa(filas):
-    """Límites de una etapa que puede traer varias filas.
+    """Limits of a stage that may have several rows.
 
-    Real es el máximo de las filas (cualquier consumo > 0 cuenta para saber
-    la etapa). Prevista y los desvíos salen de la fila que aporta ese Real.
-    Los kilos de todos los piensos de la etapa se suman aparte, al pedido.
+    Real is the maximum over the rows (any consumption > 0 counts to know the
+    stage). Prevista and the deviations come from the row that gives that Real.
+    The kilos of all the stage's feeds are added up separately, in the order.
     """
     fila = _fila_de_referencia(filas)
     if fila is None:
@@ -142,12 +142,12 @@ def _limites_de_etapa(filas):
     return _limites_fila(fila)
 
 
-# Marca de «no está en la caché del turno». None sería un valor válido.
+# Marker for "not in this turn's cache". None would be a valid value.
 _SIN_CACHE = object()
 
 
 def _etapa_actual(por_etapa):
-    """La etapa actual es la más alta con Real > 0. Si todas están a 0, es la 1."""
+    """The current stage is the highest with Real > 0. If all are 0, it is stage 1."""
     candidatas = []
     for etapa, filas in por_etapa.items():
         for fila in filas:
@@ -163,11 +163,11 @@ def _etapa_actual(por_etapa):
 
 
 def _ultima_etapa(por_etapa):
-    """Última etapa de ENGORDE.
+    """Last ENGORDE stage.
 
-    La guía prohíbe el pienso medicado en la última etapa y no dice cómo
-    reconocerla. Se toma el mayor número de Etapa presente en el programa:
-    es el cierre del circuito y no depende del orden de las filas.
+    The guide forbids medicated feed in the last stage and does not say how to
+    recognise it. The highest Etapa number in the program is used: it closes the
+    circuit and does not depend on row order.
     """
     if not por_etapa:
         return None
@@ -175,10 +175,10 @@ def _ultima_etapa(por_etapa):
 
 
 def _etapa_siguiente(por_etapa, actual):
-    """Etapa inmediatamente posterior en el programa.
+    """The stage right after the current one in the program.
 
-    No se salta a etapas más allá de esa, aunque los kilos de este pedido
-    cubrieran también el mínimo de la intermedia. «La siguiente» es una sola.
+    No stage beyond that is skipped to, even if this order's kilos would also
+    cover the minimum of the intermediate one. «The next one» is just one.
     """
     posteriores = sorted(etapa for etapa in por_etapa if etapa > actual)
     if not posteriores:

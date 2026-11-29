@@ -12,11 +12,11 @@ class PresenciaFlow:
     """Who is on a farm, messages to workers and clock-in location."""
 
     # ------------------------------------------------------------------
-    # Personas presentes (réplica simulada de los fichajes de Tempo).
+    # People present (simulated replica of Tempo clock-ins).
     # ------------------------------------------------------------------
     @staticmethod
     def _hora(fecha_hora):
-        """«2026-11-28 07:38:00» -> «7:38»; si no es de hoy, «ayer a las 22:09»."""
+        """«2026-11-28 07:38:00» -> «7:38»; if not today, «ayer a las 22:09» (spoken Spanish)."""
         cuando = datetime.strptime(fecha_hora, presencia.FORMATO)
         hora = f"{cuando.hour}:{cuando.minute:02d}"
         return hora if cuando.date() == datetime.now().date() else f"ayer a las {hora}"
@@ -51,7 +51,7 @@ class PresenciaFlow:
         return cosas[0] if len(cosas) == 1 else ", ".join(cosas[:-1]) + " y " + cosas[-1]
 
     # ------------------------------------------------------------------
-    # Mensajes a otros trabajadores (simulado, sobre la réplica de Tempo).
+    # Messages to other workers (simulated, on top of the Tempo replica).
     # ------------------------------------------------------------------
     def _enviar_mensaje(self):
         datos = getattr(self, "_mensaje", {}) or {}
@@ -107,10 +107,10 @@ class PresenciaFlow:
         return texto + ".", f"{len(de_hoy)} mensajes, {len(pendientes)} pendientes."
 
     # ------------------------------------------------------------------
-    # Ubicación por fichajes: el reloj sabe en qué granja está quien lo lleva.
+    # Location from clock-ins: the watch knows which farm its wearer is on.
     # ------------------------------------------------------------------
     def _mi_ubicacion(self):
-        """{"granja", "desde", "empleado"} según los fichajes, o None. Se calcula una vez por turno."""
+        """{"granja", "desde", "empleado"} from the clock-ins, or None. Computed once per turn."""
         if not hasattr(self, "_ubicacion_cache"):
             try:
                 self._ubicacion_cache = presencia.ubicacion(self.payload.get("device_id"), self._granjas_vigentes())

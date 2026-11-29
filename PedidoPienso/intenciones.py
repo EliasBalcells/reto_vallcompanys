@@ -5,19 +5,19 @@ import re
 from PedidoPienso.matching import normalize
 
 
-# Salida siempre posible (regla 10), aunque el LLM no la detecte.
+# Exit is always possible (rule 10), even if the LLM misses it.
 EXIT_RE = re.compile(r"\b(salir|sal|salte|terminar|termina|adios|volver al selector)\b")
 
 
-# «cancelar» solo cierra el agente si es lo único que se dice (o «el pedido»/«todo»).
-# «cancela esa línea» o «cancela el pienso» son correcciones, no una salida.
+# «cancelar» only closes the agent if it is all that is said (or «el pedido»/«todo»).
+# «cancela esa línea» or «cancela el pienso» are corrections, not an exit.
 CANCEL_RE = re.compile(
     r"^(quiero |quisiera |vamos a |puedes |mejor )?(cancelar|cancela|cancelalo|cancelamos)"
     r"(\s+(el|este|todo|pedido|esto|lo|por|favor))*$"
 )
 
 
-# «no quiero salir» no es una salida.
+# «no quiero salir» is not an exit.
 NO_SALIR_RE = re.compile(
     r"\bno\s+(quiero|queria|voy a|vamos a|hace falta)\s+(salir|terminar|cancelar)\b"
 )
@@ -26,7 +26,7 @@ NO_SALIR_RE = re.compile(
 MSG_BRAIN_CAIDO = "No he podido consultar los datos. Repite el último dato."
 
 
-# Peticiones claras del parte del día. Red de seguridad por si el LLM las toma por un saludo.
+# Clear daily-report requests. Safety net in case the LLM takes them for a greeting.
 PARTE_RE = re.compile(
     r"\b(como esta todo|como va todo|como van las granjas|como estan las granjas|dame el parte|"
     r"el parte( del dia)?|alguna novedad|que novedades|novedades del dia|resumen del dia|"
@@ -38,7 +38,7 @@ def pide_parte(texto):
     return bool(PARTE_RE.search(normalize(texto)))
 
 
-# Peticiones claras de alertas («avisos» también) o de recomendaciones. Misma red de seguridad que el parte.
+# Clear requests for alerts («avisos» too) or recommendations. Same safety net as the report.
 RECOMENDACIONES_RE = re.compile(
     r"\b(que me recomiendas|que recomiendas|recomendacion(es)?|recomiendame|que deberia pedir|que debo pedir|"
     r"que tengo que pedir|que hay que pedir|que toca pedir|que pido hoy|que hago hoy|que toca hoy|prioridades)\b"
@@ -56,7 +56,7 @@ def pide_avisos(texto):
     return bool(AVISOS_RE.search(normalize(texto)))
 
 
-# Quién está en la granja (fichajes de Tempo). Red de seguridad como la del informe.
+# Who is on the farm (Tempo clock-ins). Same safety net as the report.
 PRESENTES_RE = re.compile(
     r"\b(quien|quienes) (esta|estan|hay|ha fichado|han fichado)\b|"
     r"\b(cuanta gente|cuantas personas|cuantos trabajadores) (hay|estan)\b|"
@@ -69,7 +69,7 @@ def pide_presentes(texto):
     return bool(PRESENTES_RE.search(normalize(texto)))
 
 
-# Mensajes a otros trabajadores. Sin «avísame»/«mándame» (eso son recordatorios o pedidos).
+# Messages to other workers. Not «avísame»/«mándame» (those are reminders or orders).
 MENSAJE_RE = re.compile(
     r"\b(dile|digale|decirle|diselo)\b|"
     r"\b(avisa|avisale|comunica|comunicale)\s+(a|al)\b|"
@@ -88,7 +88,7 @@ def pide_mensaje(texto):
     return bool(MENSAJE_RE.search(t) or INFO_MENSAJE_RE.search(t))
 
 
-# Fichar por voz y preguntar dónde estoy.
+# Voice clock-in and asking where I am.
 FICHAJE_RE = re.compile(
     r"\bficha(me|r)?\b.*\b(entrada|salida)\b|\b(he llegado|acabo de llegar|estoy llegando) (a|al)\b|"
     r"\b(me voy|salgo|me marcho) de\b|\b(donde estoy|en que granja estoy|donde me ubicas)\b"
@@ -100,7 +100,7 @@ def pide_fichaje(texto):
 
 
 def quiere_salir(texto):
-    """True si el texto del usuario pide salir del agente (regla 10)."""
+    """True if the user's text asks to leave the agent (rule 10)."""
     t = normalize(texto)
     if NO_SALIR_RE.search(t):
         return False

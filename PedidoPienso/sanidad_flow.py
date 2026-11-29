@@ -8,9 +8,9 @@ class SanidadFlow:
     """Health book and per-animal feed consumption."""
 
     # ------------------------------------------------------------------
-    # Libro sanitario y previsión de consumo (funcionalidad adicional).
-    # Datos sanitarios en la base local (PedidoPienso/sanidad.py); consumo con
-    # los datos reales de Brain (PedidoPienso/consumo.py). No tocan el pedido.
+    # Health book and consumption forecast (extra feature).
+    # Health data in the local database (PedidoPienso/sanidad.py); consumption from
+    # real Brain data (PedidoPienso/consumo.py). They never touch the order.
     # ------------------------------------------------------------------
     def _libro_sanitario(self, estado):
         obligatoria = estado != "PP_INFO_SANIDAD"

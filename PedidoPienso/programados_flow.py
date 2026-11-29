@@ -12,8 +12,8 @@ class ProgramadosFlow:
     """Scheduled orders: confirm now, create later."""
 
     # ------------------------------------------------------------------
-    # Pedidos programados: se confirman ahora y se crean a su hora
-    # (PedidoPienso/programados.py y el planificador de app.py).
+    # Scheduled orders: confirmed now, created at their time
+    # (PedidoPienso/programados.py and the scheduler started from app.py).
     # ------------------------------------------------------------------
     def _programar(self, parms, trozos):
         momento, error = programados.interpretar(parms.get("Programado"))
@@ -22,7 +22,7 @@ class ProgramadosFlow:
             parms["Validado"] = "No"
             self.set_message(error)
             return
-        # Si la entrega es la automática, se recalcula cuando se cree de verdad.
+        # If the delivery is the automatic one, it is recomputed when really created.
         fecha_auto = all(t.get("FechaPedido") == fecha_entrega(None, ahora=momento) for t in trozos)
         try:
             programado_id = programados.programar(trozos, momento, fecha_auto)

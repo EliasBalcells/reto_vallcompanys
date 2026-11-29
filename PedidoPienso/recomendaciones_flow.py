@@ -11,12 +11,12 @@ class RecomendacionesFlow:
     # Recomendaciones y avisos (funcionalidad adicional). Solo sugieren: nunca crean nada.
     # ------------------------------------------------------------------
     def _avisos_y_recomendaciones(self, estado):
-        """«¿Qué alertas hay?» (estado de cada granja), «¿qué alerta hay en X?» (estado y
-        descripción) y «¿qué me recomiendas?» (qué hacer; tras una alerta, de esa granja)."""
+        """«¿Qué alertas hay?» (status of each farm), «¿qué alerta hay en X?» (status and
+        description) and «¿qué me recomiendas?» (what to do; after an alert, for that farm)."""
         avisos = estado == "PP_INFO_AVISOS"
         parms = self.chatGPTResponse["ModelParms"]
         granja = None
-        if getattr(self, "_granja_consulta", ""):  # solo la granja que nombra, no la del pedido en curso
+        if getattr(self, "_granja_consulta", ""):  # only the farm it names, not the one of the order in progress
             granja, aviso = self._granja_para_consulta(obligatoria=False)
             if aviso:
                 return aviso, aviso
@@ -33,7 +33,7 @@ class RecomendacionesFlow:
             if granja:
                 parms["UltimaGranja"] = granja
             else:
-                parms.pop("UltimaGranja", None)  # alertas generales: la recomendación vuelve a ser general
+                parms.pop("UltimaGranja", None)  # general alerts: the recommendation goes back to being general
         if not granja:
             return recomendaciones.avisos(hallazgos) if avisos else recomendaciones.recomendaciones(hallazgos)
         elegido = next((h for h in hallazgos if h["granja"] == granja), None)
@@ -42,7 +42,7 @@ class RecomendacionesFlow:
         return recomendaciones.aviso_granja(elegido) if avisos else recomendaciones.recomendacion_granja(elegido)
 
     def _proponer_pedido(self, ficha):
-        """Pedido sugerido para una granja con poco stock, ya validado; None si no hay uno razonable."""
+        """Suggested order for a low-stock farm, already validated; None if there is no sensible one."""
         stock_granja, cons = ficha["stock"], ficha["consumo"]
         if not stock_granja or not cons:
             return None
@@ -57,15 +57,15 @@ class RecomendacionesFlow:
         if opciones["tipo"] == "ENGORDE":
             if not opciones["piensos"]:
                 return None
-            pienso, max_kg = opciones["piensos"][0]  # el principal de la etapa actual
-            silo = max(libres, key=libres.get)  # el silo con más hueco
+            pienso, max_kg = opciones["piensos"][0]  # the main feed of the current stage
+            silo = max(libres, key=libres.get)  # the silo with most free room
             tope = min(max_kg, KILOS_MAXIMO_PEDIDO, libres[silo])
         else:
             nivel = {n["silo"]: n["pct"] for n in stock_granja["silos"]}
             candidatos = [(str(s), p) for s, p in opciones["silos"] if str(s) in libres]
             if not candidatos:
                 return None
-            silo, pienso = min(candidatos, key=lambda sp: nivel[sp[0]])  # el silo más vacío
+            silo, pienso = min(candidatos, key=lambda sp: nivel[sp[0]])  # the emptiest silo
             tope = min(KILOS_MAXIMO_PEDIDO, libres[silo])
         kilos = stock.redondear_kilos(tope)
         if kilos < KILOS_MINIMO_PEDIDO:
