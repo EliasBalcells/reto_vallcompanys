@@ -1,10 +1,10 @@
-"""Stock de silos SIMULADO (datos inventados, permitidos por el comunicado oficial).
+"""SIMULATED silo stock (invented data, allowed by the official notice).
 
-Brain no da el nivel de los silos, así que se inventa en la base local
-(brain_local): cada silo arranca con un nivel repetible (según granja y silo) y
-baja cada día según los animales vivos. Al crear un pedido en Brain, y solo si
-Brain lo acepta, se apunta la entrega aquí (escritura doble, Brain primero).
-Todo lo que sale de este módulo es una estimación y así se dice al usuario.
+Brain does not give silo levels, so they are invented in the local database
+(brain_local): each silo starts at a repeatable level (by farm and silo) and goes
+down every day with the living animals. When an order is created in Brain, and
+only if Brain accepts it, the delivery is recorded here (double write, Brain first).
+Everything this module outputs is an estimate and the user is told so.
 """
 import hashlib
 import math
@@ -13,9 +13,9 @@ from datetime import datetime
 from brain_local import db
 from PedidoPienso import consumo
 
-# Consumo diario simulado por animal vivo.
+# Simulated daily consumption per living animal.
 KG_ANIMAL_DIA = {"ENGORDE": 2.4, "MADRES": 3.0}
-NIVEL_MINIMO, NIVEL_MAXIMO = 0.05, 0.90  # nivel inicial inventado, sobre la capacidad
+NIVEL_MINIMO, NIVEL_MAXIMO = 0.05, 0.90  # invented initial level, as a fraction of capacity
 FORMATO = "%Y-%m-%d %H:%M:%S"
 
 _SCHEMA = """
@@ -32,9 +32,9 @@ def _conn():
 
 
 def _nivel_inicial(granja, silo):
-    """Fracción de llenado repetible, sin azar: la misma en cada arranque."""
+    """Repeatable fill fraction, no randomness: the same on every start."""
     u = int(hashlib.md5(f"{granja}-{silo}".encode()).hexdigest()[:6], 16) / 0xFFFFFF
-    # u al cubo: pocos silos llenos y varios a medias, como en una granja real.
+    # u cubed: few full silos and several half-empty, as on a real farm.
     return NIVEL_MINIMO + (NIVEL_MAXIMO - NIVEL_MINIMO) * u ** 3
 
 
@@ -49,10 +49,10 @@ def _dias(desde, ahora):
 
 
 def estado(brain_api, granja, ahora=None):
-    """Niveles actuales de los silos de una granja, o None si no tiene silos.
+    """Current silo levels of a farm, or None if it has no silos.
 
     {"consumo_dia", "silos": [{"silo", "capacidad", "kg", "pct"}], "total", "capacidad", "dias"}
-    ("dias" es None si no hay consumo, p. ej. sin lote activo).
+    ("dias" is None if there is no consumption, e.g. no active lot).
     """
     ahora = ahora or datetime.now()
     silos = brain_api["get_farm_silos"](granja).get("silos") or []
@@ -88,7 +88,7 @@ def estado(brain_api, granja, ahora=None):
 
 
 def registrar_entrega(brain_api, granja, silo, kilos, ahora=None):
-    """Suma al silo los kilos de un pedido ya creado en Brain (sin pasar de su capacidad)."""
+    """Adds to the silo the kilos of an order already created in Brain (up to its capacity)."""
     ahora = ahora or datetime.now()
     actual = estado(brain_api, granja, ahora)
     nivel = next((n for n in (actual or {}).get("silos", []) if n["silo"] == str(silo)), None)
@@ -108,5 +108,5 @@ def registrar_entrega(brain_api, granja, silo, kilos, ahora=None):
 
 
 def redondear_kilos(kilos, paso=500):
-    """Kilos hacia abajo en múltiplos de ``paso``: los pedidos se piden en cifras redondas."""
+    """Kilos rounded down to multiples of ``paso``: orders are placed in round figures."""
     return int(math.floor(kilos / paso) * paso)

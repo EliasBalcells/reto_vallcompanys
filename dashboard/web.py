@@ -1,7 +1,7 @@
-"""Rutas Flask del dashboard.
+"""Flask routes of the dashboard.
 
-Se registra en app.py como un blueprint aparte: no toca /agent ni el contrato
-con Brain.
+Registered in app.py as a separate blueprint: it does not touch /agent nor the
+contract with Brain.
 """
 import os
 
@@ -11,12 +11,12 @@ from dashboard import store
 from dashboard.datos import recordatorios_pendientes, resumen_granjas
 
 _STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-# Panel React compilado (código fuente en dashboard-ui/, `npm run build` lo regenera aquí).
+# Compiled React panel (source in dashboard-ui/, `npm run build` regenerates it here).
 _GLASS = os.path.join(_STATIC, "glass")
 
 
 def crear_blueprint(brain_api_factory, logger=None):
-    """`brain_api_factory()` devuelve el dict de helpers de Brain de PedidoPienso."""
+    """`brain_api_factory()` returns PedidoPienso's dict of Brain helpers."""
     bp = Blueprint("dashboard", __name__, url_prefix="/dashboard")
 
     @bp.route("", methods=["GET"])
@@ -42,12 +42,12 @@ def crear_blueprint(brain_api_factory, logger=None):
         except Exception:
             prog = []
         for fila in prog:
-            fila.pop("pedidos", None)  # el detalle no hace falta en el panel
+            fila.pop("pedidos", None)  # the detail is not needed in the panel
         return jsonify({"pedidos": store.list_pedidos(), "programados": prog})
 
     @bp.route("/api/sanidad", methods=["GET"])
     def api_sanidad():
-        """Libro sanitario: incidencias abiertas y bajas del lote activo por granja."""
+        """Health book: open incidents and deaths of the active lot per farm."""
         from PedidoPienso import sanidad
 
         api = brain_api_factory()
@@ -71,7 +71,7 @@ def crear_blueprint(brain_api_factory, logger=None):
 
     @bp.route("/api/consumo", methods=["GET"])
     def api_consumo():
-        """Previsión de consumo por animal de cada granja vigente."""
+        """Per-animal consumption forecast of each valid farm."""
         from PedidoPienso import consumo
 
         api = brain_api_factory()
@@ -86,7 +86,7 @@ def crear_blueprint(brain_api_factory, logger=None):
 
     @bp.route("/api/tiempo", methods=["GET"])
     def api_tiempo():
-        """Alertas de calor, frío y helada (Open-Meteo) de las granjas vigentes, 3 días."""
+        """Heat, cold and frost alerts (Open-Meteo) for the valid farms, 3 days."""
         from PedidoPienso import tiempo
 
         api = brain_api_factory()
@@ -108,7 +108,7 @@ def crear_blueprint(brain_api_factory, logger=None):
 
     @bp.route("/api/parte", methods=["GET"])
     def api_parte():
-        """El mismo parte del día que responde el reloj."""
+        """The same daily report the watch answers."""
         from PedidoPienso.PedidoPiensoAgent import PedidoPiensoAgent
 
         agente = PedidoPiensoAgent({"user_text": ""}, brain_api_factory(), logger)
@@ -117,7 +117,7 @@ def crear_blueprint(brain_api_factory, logger=None):
 
     @bp.route("/api/recomendaciones", methods=["GET"])
     def api_recomendaciones():
-        """Qué hacer hoy en cada granja (crítico, revisar…), con el pedido sugerido ya validado."""
+        """What to do today on each farm (critico, revisar…), with the suggested order already validated."""
         from PedidoPienso import recomendaciones
         from PedidoPienso.PedidoPiensoAgent import PedidoPiensoAgent
 
@@ -136,7 +136,7 @@ def crear_blueprint(brain_api_factory, logger=None):
 
     @bp.route("/api/silos", methods=["GET"])
     def api_silos():
-        """Planificación por silo: nivel (simulado), cuándo se vacía, espacio libre y qué pedir."""
+        """Per-silo planning: (simulated) level, when it empties, free room and what to order."""
         from PedidoPienso import planificacion_silos
 
         try:
@@ -149,7 +149,7 @@ def crear_blueprint(brain_api_factory, logger=None):
 
     @bp.route("/api/presentes", methods=["GET"])
     def api_presentes():
-        """Personas presentes en cada granja según el fichador maestro (Tempo simulado)."""
+        """People present on each farm per the master terminal (simulated Tempo)."""
         from PedidoPienso import presencia
 
         api = brain_api_factory()
@@ -164,7 +164,7 @@ def crear_blueprint(brain_api_factory, logger=None):
 
     @bp.route("/api/mensajes", methods=["GET"])
     def api_mensajes():
-        """Mensajes enviados desde el reloj a otros trabajadores (simulado)."""
+        """Messages sent from the watch to other workers (simulated)."""
         from PedidoPienso import mensajes
 
         api = brain_api_factory()

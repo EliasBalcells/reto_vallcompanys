@@ -1,19 +1,19 @@
-"""Alertas de tiempo para las granjas con la previsión real de Open-Meteo.
+"""Weather alerts for the farms from the real Open-Meteo forecast.
 
-La `Localidad` de cada granja viene de Brain (son provincias). Con la previsión
-diaria (máxima, mínima y humedad) se avisa de:
-- calor: índice THI de la máxima con la humedad media (NRC 1971). Riesgo moderado
-  a partir de 72 y alto a partir de 78 (umbrales habituales para porcino);
-- frío: mínima de 2 °C o menos (corrientes y calefacción de las naves);
-- helada: mínima bajo 0 °C (bebederos y tuberías de agua).
-Umbrales orientativos. Open-Meteo es gratuito y no necesita clave; solo se le
-envían coordenadas de provincias.
+Each farm's `Localidad` comes from Brain (they are provinces). From the daily
+forecast (max, min and humidity) it warns about:
+- heat: THI index of the max with the mean humidity (NRC 1971). Moderate risk from
+  72 and high from 78 (usual thresholds for pigs);
+- cold: minimum of 2 °C or less (draughts and barn heating);
+- frost: minimum below 0 °C (drinkers and water pipes).
+Indicative thresholds. Open-Meteo is free and needs no key; only province
+coordinates are sent.
 """
 import threading
 import time
 from datetime import date, datetime
 
-# Capital de cada provincia que usa Brain como Localidad. NAVARRA -> Pamplona.
+# Capital of each province Brain uses as Localidad. NAVARRA -> Pamplona.
 COORDENADAS = {
     "BARCELONA": (41.3888, 2.1590), "CASTELLON": (39.9864, -0.0513), "GIRONA": (41.9794, 2.8214),
     "HUESCA": (42.1361, -0.4087), "LLEIDA": (41.6176, 0.6200), "NAVARRA": (42.8125, -1.6458),
@@ -33,18 +33,18 @@ _DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domin
 
 
 def thi(temp_c, humedad):
-    """Índice temperatura-humedad (NRC 1971) a partir de °C y % de humedad relativa."""
+    """Temperature-humidity index (NRC 1971) from °C and % relative humidity."""
     f = 1.8 * temp_c + 32
     return f - (0.55 - 0.0055 * humedad) * (1.8 * temp_c - 26)
 
 
 def _get(url, params):
-    import requests  # solo al consultar: el agente se importa sin depender de la red
+    import requests  # only when querying: the agent imports without depending on the network
 
     for intento in range(2):
         respuesta = requests.get(url, params=params, timeout=10)
         if respuesta.status_code == 429 and intento == 0:
-            time.sleep(1.5)  # límite de peticiones de Open-Meteo: un reintento
+            time.sleep(1.5)  # Open-Meteo rate limit: one retry
             continue
         respuesta.raise_for_status()
         return respuesta.json()
@@ -89,8 +89,8 @@ def _en_cache(clave):
 
 
 def precargar(localidades, fetch=None):
-    """Pide en UNA sola llamada la previsión de 7 días de todas las localidades
-    que no estén en caché (Open-Meteo corta con 429 si se le piden muchas a la vez)."""
+    """Fetches in ONE call the 7-day forecast of every location not in cache
+    (Open-Meteo answers 429 if many are asked at once)."""
     fetch = fetch or _get
     pendientes = []
     for loc in dict.fromkeys(str(l).upper() for l in localidades if l):
@@ -116,7 +116,7 @@ def precargar(localidades, fetch=None):
 
 
 def prevision(localidad, dias=3, fetch=None):
-    """Lista de días {fecha, tmax, tmin, humedad} (caché de 30 min por localidad)."""
+    """List of days {fecha, tmax, tmin, humedad} (30 min cache per location)."""
     clave = str(localidad).upper()
     filas = _en_cache(clave)
     if filas is None:
@@ -126,7 +126,7 @@ def prevision(localidad, dias=3, fetch=None):
 
 
 def riesgos_dia(dia):
-    """Riesgos de un día: lista de (tipo, nivel, valor)."""
+    """Risks of a day: list of (type, level, value)."""
     riesgos = []
     indice = thi(dia["tmax"], dia["humedad"] if dia["humedad"] is not None else 50)
     if indice >= THI_ALTO:
@@ -159,7 +159,7 @@ def nombre_dia(fecha_iso, hoy=None):
 
 
 def alertas_granja(localidad, dias=3, fetch=None, hoy=None):
-    """Alertas de una localidad: lista de dicts {cuando, tipo, nivel, tmax, tmin, thi}."""
+    """Alerts of a location: list of dicts {cuando, tipo, nivel, tmax, tmin, thi}."""
     salida = []
     for dia in prevision(localidad, dias, fetch):
         for tipo, nivel, _ in riesgos_dia(dia):
@@ -172,7 +172,7 @@ def alertas_granja(localidad, dias=3, fetch=None, hoy=None):
 
 
 def frase_alerta(alerta):
-    """«mañana helada (-2 °C): protege bebederos y tuberías del agua»."""
+    """«mañana helada (-2 °C): protege bebederos y tuberías del agua» (user-facing Spanish)."""
     if alerta["tipo"] == "calor":
         que = f"calor {alerta['nivel']} ({round(alerta['tmax'])} °C)"
     elif alerta["tipo"] == "helada":

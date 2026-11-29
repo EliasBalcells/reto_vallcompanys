@@ -1,8 +1,8 @@
-"""Base de datos SQLite con la copia de Brain y lecturas con su misma forma.
+"""SQLite database with Brain's copy and reads with the same shape.
 
-La base se construye desde los JSON de brain_local/dump/ la primera vez que se
-usa (o con `python -m brain_local.db`). Ruta: BRAIN_LOCAL_DB o
-brain_local/brain_local.sqlite3 (fuera de git: se regenera desde el volcado).
+The database is built from the JSON in brain_local/dump/ the first time it is
+used (or with `python -m brain_local.db`). Path: BRAIN_LOCAL_DB or
+brain_local/brain_local.sqlite3 (outside git: regenerated from the dump).
 """
 import glob
 import json
@@ -62,7 +62,7 @@ def _num(valor, tipo=float):
 
 
 def construir(destino=None):
-    """(Re)crea la base desde el volcado. Devuelve la ruta."""
+    """(Re)creates the database from the dump. Returns the path."""
     destino = destino or ruta()
     if destino != ":memory:" and os.path.exists(destino):
         os.remove(destino)
@@ -109,8 +109,8 @@ def construir(destino=None):
 
 
 def conectar():
-    """Conexión a la base (la construye si no existe). Las funcionalidades nuevas
-    pueden crear aquí sus propias tablas."""
+    """Connection to the database (built if missing). New features
+    can create their own tables here."""
     path = ruta()
     with _LOCK:
         if path == ":memory:" or not os.path.exists(path):
@@ -129,7 +129,7 @@ def _filas(sql, args=()):
 
 
 # ---------------------------------------------------------------------------
-# Lecturas con la misma forma que la API de Brain
+# Reads with the same shape as Brain's API
 # ---------------------------------------------------------------------------
 def _farm(f):
     return {
@@ -147,7 +147,7 @@ def get_farms(vigente_only=True):
 def get_farm(granja):
     filas = _filas("SELECT * FROM granjas WHERE granja = ?", (str(granja),))
     if not filas:
-        raise LookupError(f"Granja {granja} no encontrada")  # Brain responde con error
+        raise LookupError(f"Granja {granja} no encontrada")  # Brain answers with an error
     return {"farm": _farm(filas[0])}
 
 
@@ -193,7 +193,7 @@ def get_piensos():
 
 
 def api():
-    """Helpers de lectura con la forma de build_pedido_pienso_brain_api(), sin create_pedido."""
+    """Read helpers shaped like build_pedido_pienso_brain_api(), without create_pedido."""
     return {
         "get_farms": get_farms,
         "get_farm": get_farm,
@@ -202,6 +202,14 @@ def api():
         "get_farm_program": get_farm_program,
         "get_piensos": get_piensos,
     }
+
+
+
+def api_modo_local():
+    """api() for BRAIN_FUENTE=local: same reads; orders are created in the local replica (ids from 10000)."""
+    from brain_local import servicios
+
+    return dict(api(), create_pedido=servicios.create_pedido)
 
 
 if __name__ == "__main__":

@@ -30,7 +30,8 @@ from urllib.parse import urljoin
 import requests
 from flask import Flask, jsonify, request
 
-from PedidoPienso.PedidoPiensoAgent import PedidoPiensoAgent, pide_fichaje, pide_mensaje, pide_parte, pide_presentes
+from PedidoPienso.PedidoPiensoAgent import PedidoPiensoAgent
+from PedidoPienso.desvio import desviar_a_pedido_pienso
 from PedidoPienso.PedidoPiensoPrompt import PedidoPiensoPrompt
 from Recordatorios.ReminderAgent import ReminderAgent
 from Recordatorios.ReminderPrompt import ReminderPrompt
@@ -174,15 +175,11 @@ def cancel_reminder(reminder_id):
 
 
 def build_pedido_pienso_brain_api():
-    # BRAIN_FUENTE=local: lecturas desde la copia local de Brain (brain_local), p. ej. si
-    # Brain está caído y se quiere ver el panel. No crea pedidos. Sin la variable, Brain real.
+    # BRAIN_FUENTE=local: local Brain copy (e.g. Brain is down); orders go to the local replica.
     if os.environ.get("BRAIN_FUENTE", "").lower() == "local":
-        from brain_local import db as brain_local_db
+        from brain_local.db import api_modo_local
 
-        from brain_local import servicios
-
-        # Los pedidos se crean en la réplica local (ids desde 10000), no en Brain.
-        return dict(brain_local_db.api(), create_pedido=servicios.create_pedido)
+        return api_modo_local()
     return {
         "get_farms": get_farms,
         "get_farm": get_farm,
@@ -272,35 +269,6 @@ def handle_generic_agent(selected_agent):
     }
 
 
-def _recordatorio_libre(payload):
-    """True si la conversación de Recordatorios no tiene un recordatorio a medias."""
-    previo = payload.get("previous_state")
-    if not isinstance(previo, dict) or previo.get("ModelName") != "Recordatorios":
-        return True
-    estado = str((previo.get("ModelParms") or {}).get("Estado") or "")
-    return estado in ("", "REM_WAITING_REQUEST", "REM_EXIT")
-
-
-def handle_informe_desde_recordatorios(payload):
-    """Brain puede mandar «hazme un informe de las granjas» a Recordatorios.
-    Respondemos con el mismo informe de PedidoPienso (sin llamar al LLM) y cerramos
-    la conversación, para que la frase siguiente vuelva a elegir agente."""
-    agent = PedidoPiensoAgent(payload={"user_text": ""}, brain_api=build_pedido_pienso_brain_api(), logger=logger)
-    texto, voz = agent._parte_del_dia()
-    estado = payload.get("previous_state") if isinstance(payload.get("previous_state"), dict) else {}
-    return {"reply": texto, "voice_reply": voz, "delete_conversation": True, "agent_state": estado}
-
-
-def handle_presentes_desde_recordatorios(payload):
-    """«¿Quién está en Los Almendros?» puede llegar a Recordatorios: se responde con
-    los fichajes (Tempo simulado) usando el LLM de PedidoPienso y se cierra."""
-    resultado = handle_pedido_pienso(dict(payload, selected_agent="PedidoPienso", previous_state=None))
-    resultado["delete_conversation"] = True
-    estado = payload.get("previous_state") if isinstance(payload.get("previous_state"), dict) else {}
-    resultado["agent_state"] = estado
-    return resultado
-
-
 def handle_agent_request(payload):
     user_text = (payload.get("user_text") or "").strip()
     selected_agent = (payload.get("selected_agent") or "").strip()
@@ -312,17 +280,14 @@ def handle_agent_request(payload):
     if selected_agent == "PedidoPienso":
         return handle_pedido_pienso(payload)
     if selected_agent == "Recordatorios":
-        if pide_parte(user_text) and _recordatorio_libre(payload):
-            return handle_informe_desde_recordatorios(payload)
-        if (pide_presentes(user_text) or pide_mensaje(user_text) or pide_fichaje(user_text)) and _recordatorio_libre(payload):
-            # «¿Quién está…?» o «avisa a Marta de que…»: lo resuelve PedidoPienso.
-            return handle_presentes_desde_recordatorios(payload)
-        return handle_recordatorios(payload)
+        # Brain sometimes sends PedidoPienso phrases here (report, alerts, who is on a farm...).
+        desviado = desviar_a_pedido_pienso(payload, user_text, handle_pedido_pienso, build_pedido_pienso_brain_api, logger)
+        return desviado or handle_recordatorios(payload)
 
     return handle_generic_agent(selected_agent)
 
 
-# Dashboard web (mejora libre): ruta aparte, no cambia /agent ni el contrato con Brain.
+# Web dashboard (free extra): separate route, it does not change /agent nor the Brain contract.
 from dashboard.web import crear_blueprint  # noqa: E402
 
 app.register_blueprint(crear_blueprint(build_pedido_pienso_brain_api, logger))
@@ -381,7 +346,7 @@ if __name__ == "__main__":
         except Exception:
             logger.exception("Fallo el auto-registro al arrancar")
 
-    # Pedidos programados («hazlo mañana a las 8»): este hilo los crea a su hora.
+    # Scheduled orders («hazlo mañana a las 8»): this thread creates them at their time.
     from PedidoPienso.programados import iniciar_planificador
 
     iniciar_planificador(build_pedido_pienso_brain_api, logger)

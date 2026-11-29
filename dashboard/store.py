@@ -1,10 +1,10 @@
-"""Registro local de los pedidos que crea el agente, para el dashboard.
+"""Local log of the orders the agent creates, for the dashboard.
 
-Brain no permite listar ni leer pedidos (solo crearlos), así que el dashboard
-solo puede enseñar los que este backend ha creado. Se guarda la respuesta de
-Brain tal cual llega: lo que se ve coincide con lo que existe en Brain.
+Brain does not allow listing or reading orders (only creating them), so the
+dashboard can only show the ones this backend created. Brain's reply is stored
+as it arrives: what is shown matches what exists in Brain.
 
-La ruta de la base de datos sale de DASHBOARD_DB (los tests usan ":memory:").
+The database path comes from DASHBOARD_DB (tests use ":memory:").
 """
 import json
 import os
@@ -44,9 +44,9 @@ def _connect():
 
 
 def record_pedido(resultado_brain, pedido=None):
-    """Guarda un pedido recién creado. `resultado_brain` es lo que devuelve
-    create_pedido; `pedido` (opcional) es el pedido enviado, por si a la
-    respuesta de Brain le falta algún campo. Devuelve True si lo guarda."""
+    """Stores a just-created order. `resultado_brain` is what create_pedido
+    returns; `pedido` (optional) is the order sent, in case Brain's reply lacks
+    a field. Returns True if stored."""
     info = (resultado_brain or {}).get("pedido") or {}
     pedido_id = info.get("pedido_id")
     if pedido_id is None:
@@ -87,7 +87,7 @@ def record_pedido(resultado_brain, pedido=None):
 
 
 def list_pedidos(limit=100):
-    """Pedidos registrados, del más reciente al más antiguo."""
+    """Logged orders, newest first."""
     with _LOCK:
         conn = _connect()
         try:
