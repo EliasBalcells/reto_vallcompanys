@@ -28,3 +28,7 @@ dashboard-ui/node_modules/
 
 # Copia local de Brain: se regenera desde brain_local/dump/
 brain_local/brain_local.sqlite3
+
+# Secretos locales (clave de Anthropic, etc.): nunca a git
+.env
+.env.local

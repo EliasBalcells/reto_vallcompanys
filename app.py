@@ -8,6 +8,22 @@ Run locally:
 
 import logging
 import os
+
+
+def _cargar_env_local(ruta=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.local")):
+    """Carga KEY=valor de .env.local (fuera de git) sin pisar variables ya definidas.
+    Ahí van ANTHROPIC_API_KEY, LLM_PROVIDER y BRAIN_FUENTE cuando Brain no está disponible."""
+    if not os.path.exists(ruta):
+        return
+    with open(ruta, encoding="utf-8") as f:
+        for linea in f:
+            linea = linea.strip()
+            if linea and not linea.startswith("#") and "=" in linea:
+                clave, valor = linea.split("=", 1)
+                os.environ.setdefault(clave.strip(), valor.strip().strip('"').strip("'"))
+
+
+_cargar_env_local()
 from datetime import datetime
 from urllib.parse import urljoin
 
@@ -159,7 +175,7 @@ def cancel_reminder(reminder_id):
 
 
 def build_pedido_pienso_brain_api():
-    # BRAIN_FUENTE=local: read from the local Brain copy (e.g. Brain is down). Never creates orders.
+    # BRAIN_FUENTE=local: local Brain copy (e.g. Brain is down); orders go to the local replica.
     if os.environ.get("BRAIN_FUENTE", "").lower() == "local":
         from brain_local.db import api_modo_local
 
@@ -176,6 +192,10 @@ def build_pedido_pienso_brain_api():
 
 
 def build_recordatorios_brain_api():
+    if os.environ.get("BRAIN_FUENTE", "").lower() == "local":
+        from brain_local import servicios
+
+        return servicios.crear_api_recordatorios(DEVICE_ID)
     return {
         "list_reminders": list_reminders,
         "create_reminder": create_reminder,

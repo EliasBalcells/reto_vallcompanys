@@ -206,12 +206,10 @@ def api():
 
 
 def api_modo_local():
-    """api() for BRAIN_FUENTE=local: same reads, but creating an order raises."""
+    """api() for BRAIN_FUENTE=local: same reads; orders are created in the local replica (ids from 10000)."""
+    from brain_local import servicios
 
-    def create_pedido_local(**_):
-        raise RuntimeError("Modo local (BRAIN_FUENTE=local): no se crean pedidos en Brain.")
-
-    return dict(api(), create_pedido=create_pedido_local)
+    return dict(api(), create_pedido=servicios.create_pedido)
 
 
 if __name__ == "__main__":

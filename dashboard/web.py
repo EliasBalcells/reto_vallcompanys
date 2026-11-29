@@ -190,7 +190,11 @@ def crear_blueprint(brain_api_factory, logger=None):
         import os
 
         if os.environ.get("BRAIN_FUENTE", "").lower() == "local":
-            return jsonify({"recordatorios": [], "aviso": "Modo local: los recordatorios viven en Brain."})
+            import config
+            from brain_local import servicios
+
+            pendientes = servicios.crear_api_recordatorios(config.DEVICE_ID)["list_reminders"](limit=50)["reminders"]
+            return jsonify({"recordatorios": pendientes, "aviso": "Modo local: recordatorios en la réplica local de Brain."})
         try:
             return jsonify({"recordatorios": recordatorios_pendientes()})
         except Exception as exc:
