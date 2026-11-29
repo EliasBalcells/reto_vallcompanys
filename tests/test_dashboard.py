@@ -34,6 +34,13 @@ class StoreTest(unittest.TestCase):
         self.assertEqual([p["pedido_id"] for p in pedidos], [2, 1])
         self.assertEqual(pedidos[0]["lineas"], [{"pienso": "CM-20", "kilos": 8000.0, "silo": "1"}])
 
+    def test_la_version_cambia_al_entrar_un_pedido(self):
+        antes = store.version_pedidos()
+        self.assertEqual(antes, store.version_pedidos())
+        store.record_pedido({"pedido": {"pedido_id": 7, "granja": "0001", "kilos_totales": 5000.0,
+                                        "lineas": [{"pienso": "CC-21", "kilos": 5000, "silo": "2"}]}})
+        self.assertNotEqual(antes, store.version_pedidos())
+
     def test_sin_pedido_id_no_registra(self):
         self.assertFalse(store.record_pedido({"pedido": {}}))
         self.assertFalse(store.record_pedido(None))

@@ -3,6 +3,8 @@ import GlassyDashboard, { type DashboardData } from "@/components/ui/glassy-dash
 
 const API = `${import.meta.env.BASE_URL.replace(/glass\/$/, "")}api/`;
 const REFRESH_MS = 30_000;
+// New orders (from the watch) show up within a few seconds: a tiny version check, full reload only on change.
+const NEW_ORDER_CHECK_MS = 3_000;
 
 const empty: DashboardData = { pedidos: [], granjas: [], recordatorios: [], actualizado: null };
 
@@ -85,6 +87,21 @@ export default function App() {
     const controller = new AbortController();
     void refresh(controller.signal);
     const timer = setInterval(() => void refresh(controller.signal), REFRESH_MS);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [refresh]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let last: string | null = null;
+    const check = async () => {
+      try {
+        const { version } = await load("pedidos/version", controller.signal);
+        if (last !== null && version !== last) void refresh(controller.signal);
+        last = version;
+      } catch { /* the 30 s refresh reports errors */ }
+    };
+    void check();
+    const timer = setInterval(() => void check(), NEW_ORDER_CHECK_MS);
     return () => { controller.abort(); clearInterval(timer); };
   }, [refresh]);
 
